@@ -2,7 +2,10 @@ package com.smartwifi.analyzer
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.net.ConnectException
+import java.net.HttpURLConnection
+import java.net.URL
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.Socket
@@ -84,5 +87,99 @@ object Net {
         } catch (e: Exception) {
             null
         }
+    }
+
+    /** Returns (ISP name, public IP) or null. */
+    suspend fun ispInfo(): Pair<String, String>? = withContext(Dispatchers.IO) {
+        var c: HttpURLConnection? = null
+        try {
+            c = URL("https://ipwho.is/").openConnection() as HttpURLConnection
+            c.connectTimeout = 4000
+            c.readTimeout = 4000
+            val j = JSONObject(c.inputStream.bufferedReader().readText())
+            val ip = j.optString("ip")
+            val isp = j.optJSONObject("connection")?.optString("isp").orEmpty().ifEmpty { "Internet" }
+            if (ip.isEmpty()) null else isp to ip
+        } catch (e: Exception) {
+            null
+        } finally {
+            c?.disconnect()
+        }
+    }
+
+    /** Download speed in Mbps (runs up to 8 seconds). */
+    suspend fun speedDown(onProgress: (Double) -> Unit): Double? = withContext(Dispatchers.IO) {
+        var c: HttpURLConnection? = null
+        var result: Double? = null
+        try {
+            c = URL("https://speed.cloudflare.com/__down?bytes=40000000").openConnection() as HttpURLConnection
+            c.connectTimeout = 5000
+            c.readTimeout = 8000
+            val ins = c.inputStream
+            val buf = ByteArray(65536)
+            var total = 0L
+            val t0 = System.nanoTime()
+            var lastReport = t0
+            while (true) {
+                val n = ins.read(buf)
+                if (n < 0) break
+                total += n
+                val now = System.nanoTime()
+                val el = (now - t0) / 1e9
+                if (now - lastReport > 300_000_000L) {
+                    onProgress(total * 8 / el / 1e6)
+                    lastReport = now
+                }
+                if (el >= 8.0) break
+            }
+            val el = (System.nanoTime() - t0) / 1e9
+            if (total > 0 && el > 0) result = total * 8 / el / 1e6
+        } catch (e: Exception) {
+            // keep result
+        } finally {
+            c?.disconnect()
+        }
+        result
+    }
+
+    /** Upload speed in Mbps (up to ~8 seconds). */
+    suspend fun speedUp(onProgress: (Double) -> Unit): Double? = withContext(Dispatchers.IO) {
+        var c: HttpURLConnection? = null
+        var total = 0L
+        val t0 = System.nanoTime()
+        try {
+            val size = 12_000_000L
+            c = URL("https://speed.cloudflare.com/__up").openConnection() as HttpURLConnection
+            c.connectTimeout = 5000
+            c.readTimeout = 8000
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.setFixedLengthStreamingMode(size)
+            val out = c.outputStream
+            val chunk = ByteArray(65536)
+            var lastReport = t0
+            while (total < size) {
+                val n = minOf(chunk.size.toLong(), size - total).toInt()
+                out.write(chunk, 0, n)
+                total += n
+                val now = System.nanoTime()
+                val el = (now - t0) / 1e9
+                if (now - lastReport > 300_000_000L) {
+                    onProgress(total * 8 / el / 1e6)
+                    lastReport = now
+                }
+                if (el >= 8.0) break
+            }
+            out.flush()
+        } catch (e: Exception) {
+            // use bytes sent so far
+        } finally {
+            try {
+                c?.disconnect()
+            } catch (_: Exception) {
+            }
+        }
+        val el = (System.nanoTime() - t0) / 1e9
+        if (total > 0 && el > 0) total * 8 / el / 1e6 else null
     }
 }

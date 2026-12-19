@@ -1,7 +1,11 @@
 package com.smartwifi.analyzer
 
 import android.app.Application
+import android.app.ActivityManager
 import android.content.Context
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import kotlinx.coroutines.Job
@@ -27,6 +31,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     val report = MutableStateFlow("")
     val reportBusy = MutableStateFlow(false)
 
+    val isp = MutableStateFlow<Pair<String, String>?>(null)
+    val dnsMs = MutableStateFlow<Double?>(null)
+    val ram = MutableStateFlow<Pair<Int, Long>?>(null) // used %, free MB
+    val speed = MutableStateFlow(SpeedState())
+
+    private var statusJob: Job? = null
     private var pingJob: Job? = null
     private var scanJob: Job? = null
 
@@ -88,7 +98,47 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- live monitoring ----------
+    private fun readRam(): Pair<Int, Long> {
+        val am = app.getSystemService(Context.ACTIVITY_SERVICE) as ActivityManager
+        val mi = ActivityManager.MemoryInfo()
+        am.getMemoryInfo(mi)
+        val used = if (mi.totalMem > 0) (100 - mi.availMem * 100 / mi.totalMem).toInt() else 0
+        return used to (mi.availMem / (1024 * 1024))
+    }
+
+    private fun startStatus() {
+        if (statusJob?.isActive == true) return
+        statusJob = viewModelScope.launch {
+            val domains = listOf("google.com", "wikipedia.org", "microsoft.com", "apple.com", "cloudflare.com", "youtube.com")
+            var i = 0
+            while (true) {
+                conn.value = WifiTools.connectionInfo(app)
+                ram.value = readRam()
+                if (i % 3 == 0) dnsMs.value = Net.dnsTime(domains[(i / 3) % domains.size])
+                if (i % 20 == 0) Net.ispInfo()?.let { isp.value = it }
+                i++
+                delay(3000)
+            }
+        }
+    }
+
+    fun runSpeedTest() {
+        if (speed.value.running) return
+        viewModelScope.launch {
+            speed.value = SpeedState(running = true, phase = "Testing ping…")
+            val pings = (1..4).mapNotNull { Net.ping("1.1.1.1") }
+            val pm = if (pings.isEmpty()) null else pings.average()
+            speed.value = SpeedState(running = true, phase = "Testing download…", pingMs = pm)
+            val d = Net.speedDown { v -> speed.value = speed.value.copy(down = v) }
+            speed.value = speed.value.copy(down = d, phase = "Testing upload…")
+            val u = Net.speedUp { v -> speed.value = speed.value.copy(up = v) }
+            val time = SimpleDateFormat("d MMM yyyy, h:mm a", Locale.US).format(Date())
+            speed.value = SpeedState(running = false, down = d, up = u, pingMs = pm, time = time)
+        }
+    }
+
     fun startMonitoring() {
+        startStatus()
         startPing()
         if (scanJob?.isActive != true) {
             scanJob = viewModelScope.launch {
@@ -102,6 +152,8 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     fun stopMonitoring() {
         stopPing()
+        statusJob?.cancel()
+        statusJob = null
         scanJob?.cancel()
         scanJob = null
     }

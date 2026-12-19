@@ -83,3 +83,12 @@ fun freqToBand(f: Int): String = when {
     f < 5925 -> "5 GHz"
     else -> "6 GHz"
 }
+
+data class SpeedState(
+    val running: Boolean = false,
+    val phase: String = "",
+    val down: Double? = null,
+    val up: Double? = null,
+    val pingMs: Double? = null,
+    val time: String = ""
+)
