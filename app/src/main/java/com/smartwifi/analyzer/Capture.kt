@@ -100,7 +100,7 @@ object CaptureState {
     fun exportText(): String {
         val df = SimpleDateFormat("HH:mm:ss", Locale.US)
         val sb = StringBuilder()
-        sb.appendLine("Smart WiFi Analyzer - traffic capture")
+        sb.appendLine("AR Analizer - traffic capture")
         sb.appendLine("Connections: ${total.value}   Up: ${fmtB(totalUp.value)}   Down: ${fmtB(totalDown.value)}")
         sb.appendLine()
         sb.appendLine("APPS")
@@ -381,7 +381,7 @@ class CaptureService : VpnService() {
             pool = Executors.newCachedThreadPool()
             val dns = WifiTools.connectionInfo(this).dns.firstOrNull { !it.contains(":") } ?: "8.8.8.8"
             val b = Builder()
-                .setSession("Smart WiFi Capture")
+                .setSession("AR Analizer Capture")
                 .setMtu(1500)
                 .setBlocking(true)
                 .addAddress("10.215.173.2", 32)

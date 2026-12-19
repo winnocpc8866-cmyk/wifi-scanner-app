@@ -12,5 +12,5 @@ dependencyResolutionManagement {
         mavenCentral()
     }
 }
-rootProject.name = "SmartWifiAnalyzer"
+rootProject.name = "ARAnalizer"
 include(":app")

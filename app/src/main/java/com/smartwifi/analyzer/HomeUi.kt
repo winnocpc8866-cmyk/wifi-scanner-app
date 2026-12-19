@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit) {
+fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: () -> Unit) {
     val conn by vm.conn.collectAsState()
     val nets by vm.networks.collectAsState()
     val stats by vm.stats.collectAsState()
@@ -45,6 +45,7 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit) {
     val phone by vm.phone.collectAsState()
     val ramFree by vm.ramFreeMb.collectAsState()
     val speed by vm.speed.collectAsState()
+    val fast by vm.fast.collectAsState()
     val report by vm.fullReport.collectAsState()
 
     var editing by remember { mutableStateOf(false) }
@@ -59,7 +60,7 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit) {
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Heading("Smart WiFi Analyzer", "Live network health")
+        Heading("AR Analizer", "Live network health")
 
         // topology
         Panel {
@@ -155,6 +156,17 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit) {
                 fontSize = 12.sp, color = Muted, modifier = Modifier.padding(bottom = 10.dp)
             )
             BigButton(if (speed.running) "Testing…" else "Start speed test", enabled = !speed.running) { vm.runSpeedTest() }
+            Spacer(Modifier.height(8.dp))
+            BigButton("Test with Fast.com", outlined = true) { onOpenFast() }
+            fast?.let { f ->
+                if (f.done) {
+                    Text(
+                        "Fast.com: ${f.down} ${f.unit}" + (f.up?.let { "  ·  ↑ $it" } ?: "") + (f.latency?.let { "  ·  $it ms" } ?: ""),
+                        fontSize = 13.sp, color = Blue, fontWeight = FontWeight.SemiBold,
+                        modifier = Modifier.padding(top = 8.dp)
+                    )
+                }
+            }
         }
 
         // live ping list

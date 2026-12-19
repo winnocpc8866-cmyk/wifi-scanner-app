@@ -44,6 +44,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     val ramFreeMb = MutableStateFlow(0L)
     val rssiHist = MutableStateFlow<List<Int>>(emptyList())
     val speed = MutableStateFlow(SpeedState())
+    val fast = MutableStateFlow<FastResult?>(null)
 
     // ---- tracker
     val probes = MutableStateFlow<List<ProbeRow>>(emptyList())

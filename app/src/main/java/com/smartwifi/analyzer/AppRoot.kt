@@ -28,6 +28,7 @@ fun AppRoot(vm: AppViewModel) {
     val ctx = LocalContext.current
     var tab by remember { mutableIntStateOf(0) }
     var showReport by remember { mutableStateOf(false) }
+    var showFast by remember { mutableStateOf(false) }
 
     val perms = remember {
         buildList {
@@ -46,15 +47,20 @@ fun AppRoot(vm: AppViewModel) {
         if (!ok) launcher.launch(perms)
     }
 
-    BackHandler(enabled = showReport) { showReport = false }
+    BackHandler(enabled = showReport || showFast) {
+        showReport = false
+        showFast = false
+    }
 
     Box(Modifier.fillMaxSize().background(Bg)) {
         Box(Modifier.fillMaxSize().padding(bottom = 84.dp)) {
-            if (showReport) {
+            if (showFast) {
+                FastScreen(vm, onBack = { showFast = false })
+            } else if (showReport) {
                 ReportScreen(vm, onBack = { showReport = false })
             } else {
                 when (tab) {
-                    0 -> HomeScreen(vm, onOpenReport = { showReport = true })
+                    0 -> HomeScreen(vm, onOpenReport = { showReport = true }, onOpenFast = { showFast = true })
                     1 -> WifiScreen(vm)
                     2 -> NearbyScreen(vm)
                     3 -> TrackerScreen(vm)
@@ -64,7 +70,7 @@ fun AppRoot(vm: AppViewModel) {
         }
         FloatingNav(
             sel = tab,
-            onSel = { tab = it; showReport = false },
+            onSel = { tab = it; showReport = false; showFast = false },
             modifier = Modifier.align(Alignment.BottomCenter)
         )
     }

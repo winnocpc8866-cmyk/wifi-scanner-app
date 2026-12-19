@@ -8,7 +8,7 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.smartwifi.analyzer"
+        applicationId = "com.ar.analizer"
         minSdk = 24
         targetSdk = 34
         versionCode = 1

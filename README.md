@@ -1,4 +1,4 @@
-# Smart WiFi Analyzer
+# AR Analizer
 
 Android অ্যাপ (Kotlin + Jetpack Compose) — Android Studio ছাড়াই GitHub Actions দিয়ে APK বিল্ড হয়।
 
@@ -11,7 +11,7 @@ Android অ্যাপ (Kotlin + Jetpack Compose) — Android Studio ছাড�
 ## APK বানানোর নিয়ম
 1. এই রিপোতে কোড পুশ করুন (main branch)।
 2. **Actions** ট্যাবে "Build APK" workflow অটো চলবে (বা "Run workflow" চাপুন)।
-3. শেষ হলে **Releases** থেকে `SmartWifiAnalyzer.apk` ডাউনলোড করুন (অথবা Actions run → Artifacts)।
+3. শেষ হলে **Releases** থেকে `ARAnalizer.apk` ডাউনলোড করুন (অথবা Actions run → Artifacts)।
 4. ফোনে ইনস্টল করুন (Unknown sources অনুমতি দিতে হতে পারে)।
 
 ## দরকারি অনুমতি
