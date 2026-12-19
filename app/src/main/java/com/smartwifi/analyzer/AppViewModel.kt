@@ -379,10 +379,12 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 val down = Net.speedDown { v -> speed.value = speed.value.copy(down = v) }
                 speed.value = speed.value.copy(phase = "Full diagnosis: upload test…", down = down)
                 val up = Net.speedUp { v -> speed.value = speed.value.copy(up = v) }
-                val pingSamples = (1..8).mapNotNull { Net.ping("1.1.1.1") }
+                val pingResults = (1..8).map { Net.ping("1.1.1.1") }
+                val pingSamples = pingResults.filterNotNull()
                 val jitter = if (pingSamples.size > 1) {
                     pingSamples.zipWithNext { a, b -> kotlin.math.abs(a - b) }.average()
                 } else null
+                val packetLoss = (pingResults.count { it == null } * 100.0) / pingResults.size
                 val completedSpeed = SpeedState(
                     running = false, down = down, up = up,
                     pingMs = if (pingSamples.isEmpty()) null else pingSamples.average(),
@@ -395,7 +397,7 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                     "Upload   : ${up?.let { String.format(Locale.US, "%.2f Mbps", it) } ?: "FAILED"}\\n" +
                     "Latency  : ${completedSpeed.pingMs?.let { String.format(Locale.US, "%.1f ms", it) } ?: "FAILED"}\\n" +
                     "Jitter   : ${jitter?.let { String.format(Locale.US, "%.1f ms", it) } ?: "N/A"}\\n" +
-                    "Packet loss: ${if (pingSamples.isEmpty()) "N/A" else "0% observed in successful TCP/ICMP samples"}\\n" +
+                    "Packet loss: ${if (pingSamples.isEmpty()) "N/A" else String.format(Locale.US, "%.1f%% (%d/8 probes)", packetLoss, pingResults.count { it == null })}\\n" +
                     "Note: Speed results depend on the test server, device and current network load."
             } finally {
                 reportBusy.value = false
