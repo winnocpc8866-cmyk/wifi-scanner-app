@@ -1,8 +1,5 @@
 package com.smartwifi.analyzer
 
-import android.os.Build
-import java.text.SimpleDateFormat
-import java.util.Date
 import java.util.Locale
 import kotlin.math.abs
 
@@ -18,16 +15,17 @@ object ReportBuilder {
         } ?: 1
     }
 
-    fun overlapping(ci: ConnInfo, nets: List<WifiNet>): Int {
-        val ch = ci.channel ?: return 0
-        val band = ci.band ?: return 0
-        return nets.count {
-            it.band == band && it.bssid != ci.bssid &&
-                (if (band == "2.4 GHz") abs(it.channel - ch) <= 4 else it.channel == ch)
-        }
+    fun scoreLabel(s: Int) = when {
+        s >= 85 -> "Excellent"
+        s >= 70 -> "Good"
+        s >= 50 -> "Fair"
+        else -> "Poor"
     }
 
-    fun diagnose(ci: ConnInfo, nets: List<WifiNet>, stats: List<PingStat>, dns: List<Pair<String, Double?>>): List<String> {
+    fun diagnose(
+        ci: ConnInfo, nets: List<WifiNet>, stats: List<PingStat>,
+        dns: List<Pair<String, Double?>>, speed: SpeedState
+    ): List<String> {
         val out = mutableListOf<String>()
         if (ci.transport == "None") {
             out += "✖ No active network connection."
@@ -40,12 +38,16 @@ object ReportBuilder {
                 q >= 40 -> "⚠ Wi-Fi signal is only fair (${ci.rssi} dBm, $q%). Move closer to the router."
                 else -> "✖ Wi-Fi signal is weak (${ci.rssi} dBm, $q%). Move closer to the router or remove obstacles."
             }
-            val ov = overlapping(ci, nets)
-            if (ov >= 4) {
-                val tip = if (ci.band == "2.4 GHz") " Try channel ${bestChannel24(nets)} or switch to 5 GHz." else " Try a different channel."
-                out += "⚠ $ov other networks overlap your channel ${ci.channel} - interference likely.$tip"
-            } else {
-                out += "✔ Channel ${ci.channel} congestion is low ($ov overlapping networks)."
+            val me = Analysis.me(ci, nets)
+            if (me != null) {
+                val ov = Analysis.conflictsOf(me, nets).size
+                if (ov >= 4) {
+                    val best = Analysis.bestFreeChannel(me.band, nets)
+                    out += "⚠ $ov nearby networks interfere with channel ${me.channel}." +
+                        (best?.let { " Try channel $it" + (if (me.band == "2.4 GHz") " or switch to 5 GHz." else ".") } ?: "")
+                } else {
+                    out += "✔ Channel ${me.channel} congestion is low ($ov interfering networks)."
+                }
             }
         }
         val gw = stats.firstOrNull { it.key == "gateway" }
@@ -71,78 +73,147 @@ object ReportBuilder {
             out += if (avg > 150) "⚠ Internet latency is high (${f1(avg)} ms avg)."
             else "✔ Internet reachable (${f1(avg)} ms avg to DNS servers)."
         }
-        val others = stats.filter { it.key != "gateway" && it !in ips && it.sent > 0 }
+        val others = stats.filter { it.key != "gateway" && it.key != "dns" && it !in ips && it.sent > 0 }
         val dead = others.filter { it.recv == 0 }
         if (ipsOk && dead.isNotEmpty()) {
             val dnsBroken = dns.isNotEmpty() && dns.all { it.second == null }
             out += if (dnsBroken) "✖ DNS is failing - domain names cannot be resolved. Try DNS 8.8.8.8 / 1.1.1.1."
-            else "⚠ Unreachable/blocked: ${dead.joinToString { it.label + " (" + it.host + ")" }}. Could be ISP blocking, firewall or ping disabled by that service."
+            else "⚠ Unreachable/blocked: ${dead.joinToString { it.label }}. Could be ISP blocking or ping disabled by that service."
         }
         val lossy = others.filter { it.recv > 0 && it.lossPct >= 20 }
         if (lossy.isNotEmpty()) out += "⚠ High packet loss to: ${lossy.joinToString { it.label }}."
-        val slowDns = dns.mapNotNull { it.second }.let { it.isNotEmpty() && it.average() > 300 }
-        if (slowDns) out += "⚠ DNS lookups are slow. Consider a faster DNS server."
+        if (dns.isNotEmpty() && dns.mapNotNull { it.second }.let { it.isNotEmpty() && it.average() > 300 }) {
+            out += "⚠ DNS lookups are slow. Consider a faster DNS server."
+        }
+        val d = speed.down
+        if (d != null) {
+            out += when {
+                d < 3 -> "✖ Download speed is very low (${f1(d)} Mbps)."
+                d < 10 -> "⚠ Download speed is low (${f1(d)} Mbps)."
+                else -> "✔ Download ${f1(d)} Mbps, upload ${f1(speed.up)} Mbps."
+            }
+        }
         if (out.none { it.startsWith("✖") || it.startsWith("⚠") }) out += "✔ No problems detected. Network looks healthy."
         return out
     }
 
-    fun build(
-        ci: ConnInfo,
-        nets: List<WifiNet>,
-        stats: List<PingStat>,
-        dns: List<Pair<String, Double?>>,
-        scanNote: String?
-    ): String {
+    fun score(
+        ci: ConnInfo, nets: List<WifiNet>, stats: List<PingStat>,
+        dns: List<Pair<String, Double?>>, speed: SpeedState
+    ): Int {
+        if (ci.transport == "None") return 0
+        var s = 100
+        val q = ci.rssi?.let { qualityPct(it) }
+        if (ci.transport == "Wi-Fi" && q != null) {
+            if (q < 20) s -= 30 else if (q < 40) s -= 20 else if (q < 60) s -= 8
+        }
+        val gw = stats.firstOrNull { it.key == "gateway" }
+        if (gw != null && gw.sent > 0 && gw.host.isNotEmpty()) {
+            if (gw.recv == 0) s -= 25 else {
+                if (gw.lossPct > 0) s -= minOf(15, (gw.lossPct * 2).toInt() + 3)
+                if ((gw.avg ?: 0.0) > 20) s -= 5
+            }
+        }
+        val ips = stats.filter { it.host == "8.8.8.8" || it.host == "1.1.1.1" }
+        if (ips.any { it.sent > 0 }) {
+            if (ips.none { it.recv > 0 }) s -= 40 else {
+                val avg = ips.mapNotNull { it.avg }.average()
+                if (avg > 150) s -= 10 else if (avg > 80) s -= 4
+                if (ips.any { it.lossPct >= 20 }) s -= 8
+            }
+        }
+        if (dns.isNotEmpty()) {
+            if (dns.all { it.second == null }) s -= 15
+            else if (dns.mapNotNull { it.second }.average() > 300) s -= 5
+        }
+        val d = speed.down
+        if (d != null) {
+            if (d < 3) s -= 20 else if (d < 10) s -= 10 else if (d < 25) s -= 4
+        }
+        val me = Analysis.me(ci, nets)
+        if (me != null && Analysis.conflictsOf(me, nets).size >= 4) s -= 8
+        val blocked = stats.count { it.key != "gateway" && it.key != "dns" && it.sent > 0 && it.recv == 0 }
+        s -= minOf(3, blocked) * 3
+        return s.coerceIn(0, 100)
+    }
+
+    fun build(fr: FullReport): String {
+        val ci = fr.conn
         val sb = StringBuilder()
-        val date = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
         sb.appendLine("===== SMART WIFI ANALYZER - NETWORK REPORT =====")
-        sb.appendLine("Date   : $date")
-        sb.appendLine("Device : ${Build.MANUFACTURER} ${Build.MODEL} (Android ${Build.VERSION.RELEASE})")
+        sb.appendLine("Date   : ${fr.time}")
+        sb.appendLine("Device : ${fr.device}")
+        sb.appendLine()
+        sb.appendLine("--- HEALTH SCORE ---")
+        sb.appendLine("${fr.score}/100 (${scoreLabel(fr.score)})")
+        sb.appendLine()
+        sb.appendLine("--- SPEED TEST ---")
+        sb.appendLine("Download : ${f1(fr.speed.down)} Mbps")
+        sb.appendLine("Upload   : ${f1(fr.speed.up)} Mbps")
+        sb.appendLine("Ping     : ${f1(fr.speed.pingMs)} ms")
         sb.appendLine()
         sb.appendLine("--- CONNECTION ---")
         sb.appendLine("Type       : ${ci.transport}")
         if (ci.transport == "Wi-Fi") {
+            val q = ci.rssi?.let { qualityPct(it) }
+            val me = Analysis.me(ci, fr.nets)
             sb.appendLine("SSID       : ${ci.ssid ?: "-"}")
             sb.appendLine("BSSID      : ${ci.bssid ?: "-"}")
-            val q = ci.rssi?.let { qualityPct(it) }
             sb.appendLine("Signal     : ${ci.rssi ?: "-"} dBm" + (q?.let { " ($q% - ${qualityLabel(it)})" } ?: ""))
             sb.appendLine("Link speed : ${ci.linkSpeed ?: "-"} Mbps")
-            sb.appendLine("Band/Chan  : ${ci.band ?: "-"} / ${ci.channel ?: "-"} (${ci.freq ?: "-"} MHz)")
+            sb.appendLine("Band/Chan  : ${ci.band ?: "-"} / ${ci.channel ?: "-"} (${me?.width ?: "-"})")
+            sb.appendLine("Security   : ${me?.security ?: "-"}")
         }
         sb.appendLine("IP address : ${ci.ip ?: "-"}")
         sb.appendLine("Gateway    : ${ci.gateway ?: "-"}")
         sb.appendLine("DNS        : ${if (ci.dns.isEmpty()) "-" else ci.dns.joinToString(", ")}")
         sb.appendLine()
+        sb.appendLine("--- ISP ---")
+        if (fr.isp != null) {
+            sb.appendLine("Provider : ${fr.isp.name}")
+            sb.appendLine("Public IP: ${fr.isp.ip}")
+            sb.appendLine("ASN      : ${fr.isp.asn}")
+            sb.appendLine("Location : ${fr.isp.place.ifEmpty { "-" }}")
+        } else sb.appendLine("not available")
+        sb.appendLine()
         sb.appendLine("--- PING TEST (5 packets each) ---")
-        stats.forEach { s ->
+        fr.stats.forEach { s ->
             val name = "${s.label} (${s.host.ifEmpty { "n/a" }})"
             if (s.sent == 0) sb.appendLine("$name : ${s.note.ifEmpty { "no data" }}")
             else sb.appendLine(
-                "$name : sent ${s.sent}, recv ${s.recv}, loss ${f1(s.lossPct)}% | " +
-                    "min ${f1(s.min)} / avg ${f1(s.avg)} / max ${f1(s.max)} ms"
+                "$name : recv ${s.recv}/${s.sent}, loss ${f1(s.lossPct)}% | min ${f1(s.min)} / avg ${f1(s.avg)} / max ${f1(s.max)} ms"
             )
         }
         sb.appendLine()
         sb.appendLine("--- DNS RESOLUTION ---")
-        dns.forEach { (h, ms) -> sb.appendLine("$h : ${if (ms == null) "FAILED" else f1(ms) + " ms"}") }
+        fr.dns.forEach { (h, ms) -> sb.appendLine("$h : ${if (ms == null) "FAILED" else f1(ms) + " ms"}") }
         sb.appendLine()
-        sb.appendLine("--- NEARBY WI-FI (${nets.size} networks) ---")
-        nets.take(20).forEach {
+        sb.appendLine("--- ROUTE TO INTERNET (1.1.1.1) ---")
+        if (fr.hops.isEmpty()) sb.appendLine("not available")
+        fr.hops.forEach { sb.appendLine("${it.ttl}. ${it.ip ?: "* no reply"}" + (it.ms?.let { m -> "  ~${f1(m)} ms" } ?: "")) }
+        sb.appendLine()
+        sb.appendLine("--- NEARBY WI-FI (${fr.nets.size} networks) ---")
+        fr.nets.take(15).forEach {
             sb.appendLine("${it.ssid} | ch ${it.channel} (${it.band}, ${it.width}) | ${it.level} dBm | ${it.quality}% | ${it.security}")
         }
-        if (nets.size > 20) sb.appendLine("... and ${nets.size - 20} more")
-        if (nets.isEmpty() && scanNote != null) sb.appendLine(scanNote)
+        if (fr.nets.size > 15) sb.appendLine("... and ${fr.nets.size - 15} more")
+        if (fr.nets.isEmpty() && fr.scanNote != null) sb.appendLine(fr.scanNote)
         sb.appendLine()
         sb.appendLine("--- CHANNEL USAGE ---")
-        nets.groupBy { it.band to it.channel }
+        fr.nets.groupBy { it.band to it.channel }
             .toSortedMap(compareBy<Pair<String, Int>>({ it.first }, { it.second }))
             .forEach { (k, v) ->
                 sb.appendLine("${k.first} ch ${k.second}: ${v.size} network(s), strongest ${v.maxOf { it.level }} dBm")
             }
-        if (nets.any { it.band == "2.4 GHz" }) sb.appendLine("Least crowded 2.4 GHz channel (1/6/11): ${bestChannel24(nets)}")
+        if (fr.nets.any { it.band == "2.4 GHz" }) sb.appendLine("Least crowded 2.4 GHz channel: ${bestChannel24(fr.nets)}")
+        sb.appendLine()
+        sb.appendLine("--- THIS PHONE ---")
+        if (fr.phone != null) {
+            sb.appendLine("RAM ${fr.phone.first}% used (${fr.ramFreeMb} MB free), Storage ${fr.phone.second}% used, Battery ${fr.phone.third}%")
+        }
         sb.appendLine()
         sb.appendLine("--- DIAGNOSIS ---")
-        diagnose(ci, nets, stats, dns).forEach { sb.appendLine(it) }
+        fr.findings.forEach { sb.appendLine(it) }
         sb.appendLine()
         sb.appendLine("Generated by Smart WiFi Analyzer")
         return sb.toString()

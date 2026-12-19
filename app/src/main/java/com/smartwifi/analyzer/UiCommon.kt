@@ -217,17 +217,17 @@ internal fun FloatingNav(sel: Int, onSel: (Int) -> Unit, modifier: Modifier = Mo
 // ------------------------------------------------------------------ charts
 
 @Composable
-internal fun Gauge(pct: Int, color: Color, label: String, modifier: Modifier = Modifier) {
+internal fun Gauge(pct: Int, color: Color, label: String, modifier: Modifier = Modifier, size: Int = 68, fontSp: Int = 15) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(68.dp), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(size.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
-                val sw = 7.dp.toPx()
+                val sw = (size / 10f).dp.toPx()
                 val inset = sw / 2
                 val arc = Size(size.width - sw, size.height - sw)
                 drawArc(Line, -90f, 360f, false, Offset(inset, inset), arc, style = Stroke(sw))
                 drawArc(color, -90f, 360f * pct / 100f, false, Offset(inset, inset), arc, style = Stroke(sw, cap = StrokeCap.Round))
             }
-            Text("$pct%", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = Ink)
+            Text("$pct%", fontWeight = FontWeight.Bold, fontSize = fontSp.sp, color = Ink)
         }
         Text(label, fontSize = 12.sp, color = Muted)
     }

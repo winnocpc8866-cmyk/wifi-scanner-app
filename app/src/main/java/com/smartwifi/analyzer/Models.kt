@@ -107,3 +107,20 @@ data class ProbeRow(val host: String, val ip: String?, val owner: String?, val m
 data class Hop(val ttl: Int, val ip: String?, val ms: Double?, val reached: Boolean = false)
 
 data class Device(val ip: String, val ms: Double?, val label: String)
+
+data class FullReport(
+    val time: String,
+    val device: String,
+    val conn: ConnInfo,
+    val isp: IspInfo?,
+    val nets: List<WifiNet>,
+    val stats: List<PingStat>,
+    val dns: List<Pair<String, Double?>>,
+    val speed: SpeedState,
+    val hops: List<Hop>,
+    val phone: Triple<Int, Int, Int>?,
+    val ramFreeMb: Long,
+    val findings: List<String>,
+    val score: Int,
+    val scanNote: String?
+)

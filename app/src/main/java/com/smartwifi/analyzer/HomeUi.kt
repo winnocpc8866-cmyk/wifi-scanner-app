@@ -45,7 +45,7 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit) {
     val phone by vm.phone.collectAsState()
     val ramFree by vm.ramFreeMb.collectAsState()
     val speed by vm.speed.collectAsState()
-    val report by vm.report.collectAsState()
+    val report by vm.fullReport.collectAsState()
 
     var editing by remember { mutableStateOf(false) }
     var expanded by remember { mutableStateOf<String?>(null) }
@@ -93,7 +93,7 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit) {
             vm.generateReport()
             onOpenReport()
         }
-        if (report.isNotEmpty()) {
+        if (report != null) {
             Text(
                 "View saved report",
                 color = Blue, fontSize = 13.sp, fontWeight = FontWeight.SemiBold,

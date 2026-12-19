@@ -157,19 +157,23 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
         viewModelScope.launch { Net.ispInfo()?.let { isp.value = it } }
     }
 
+    private suspend fun doSpeed(): SpeedState {
+        speed.value = SpeedState(running = true, phase = "Testing ping…")
+        val pings = (1..4).mapNotNull { Net.ping("1.1.1.1") }
+        val pm = if (pings.isEmpty()) null else pings.average()
+        speed.value = SpeedState(running = true, phase = "Testing download…", pingMs = pm)
+        val d = Net.speedDown { v -> speed.value = speed.value.copy(down = v) }
+        speed.value = speed.value.copy(down = d, phase = "Testing upload…")
+        val u = Net.speedUp { v -> speed.value = speed.value.copy(up = v) }
+        val time = SimpleDateFormat("d MMM yyyy, h:mm a", Locale.US).format(Date())
+        val r = SpeedState(running = false, down = d, up = u, pingMs = pm, time = time)
+        speed.value = r
+        return r
+    }
+
     fun runSpeedTest() {
         if (speed.value.running) return
-        viewModelScope.launch {
-            speed.value = SpeedState(running = true, phase = "Testing ping…")
-            val pings = (1..4).mapNotNull { Net.ping("1.1.1.1") }
-            val pm = if (pings.isEmpty()) null else pings.average()
-            speed.value = SpeedState(running = true, phase = "Testing download…", pingMs = pm)
-            val d = Net.speedDown { v -> speed.value = speed.value.copy(down = v) }
-            speed.value = speed.value.copy(down = d, phase = "Testing upload…")
-            val u = Net.speedUp { v -> speed.value = speed.value.copy(up = v) }
-            val time = SimpleDateFormat("d MMM yyyy, h:mm a", Locale.US).format(Date())
-            speed.value = SpeedState(running = false, down = d, up = u, pingMs = pm, time = time)
-        }
+        viewModelScope.launch { doSpeed() }
     }
 
     // ---------- live monitoring ----------
@@ -361,19 +365,65 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
     }
 
     // ---------- full diagnosis report ----------
+    val fullReport = MutableStateFlow<FullReport?>(null)
+    val reportStep = MutableStateFlow(0)
+
     fun generateReport() {
         if (reportBusy.value) return
         viewModelScope.launch {
             reportBusy.value = true
+            fullReport.value = null
+            report.value = ""
+            reportStep.value = 0
             try {
+                // 1. Wi-Fi scan
                 val outcome = WifiTools.scan(app)
                 if (outcome.list.isNotEmpty()) networks.value = outcome.list
                 val ci = WifiTools.connectionInfo(app)
                 conn.value = ci
-                val probesR = targets(ci.gateway, firstDns(ci)).map { t -> async { probe(t) } }.awaitAll()
-                val dns = listOf("google.com", "facebook.com", "youtube.com")
+                // 2. ISP
+                reportStep.value = 1
+                val ispI = Net.ispInfo()
+                if (ispI != null) isp.value = ispI
+                // 3. DNS
+                reportStep.value = 2
+                val dnsR = listOf("google.com", "facebook.com", "youtube.com", "tiktok.com", "whatsapp.com", "wikipedia.org")
                     .map { h -> async { h to Net.dnsTime(h) } }.awaitAll()
-                report.value = ReportBuilder.build(ci, networks.value, probesR, dns, outcome.message)
+                // 4. ping
+                reportStep.value = 3
+                val probesR = targets(ci.gateway, firstDns(ci)).map { t -> async { probe(t) } }.awaitAll()
+                // 5. route
+                reportStep.value = 4
+                val hopsR = mutableListOf<Hop>()
+                var silent = 0
+                for (ttl in 1..12) {
+                    val h = Net.hop("1.1.1.1", ttl)
+                    hopsR += h
+                    if (h.reached) break
+                    if (h.ip == null) {
+                        silent++
+                        if (silent >= 4) break
+                    } else silent = 0
+                }
+                // 6. speed test
+                reportStep.value = 5
+                val sp = doSpeed()
+                // 7. phone
+                reportStep.value = 6
+                val ph = readPhone()
+                reportStep.value = 7
+                val time = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(Date())
+                val fr = FullReport(
+                    time = time,
+                    device = "${android.os.Build.MANUFACTURER} ${android.os.Build.MODEL} (Android ${android.os.Build.VERSION.RELEASE})",
+                    conn = ci, isp = isp.value ?: ispI, nets = networks.value, stats = probesR, dns = dnsR,
+                    speed = sp, hops = hopsR, phone = ph, ramFreeMb = ramFreeMb.value,
+                    findings = ReportBuilder.diagnose(ci, networks.value, probesR, dnsR, sp),
+                    score = ReportBuilder.score(ci, networks.value, probesR, dnsR, sp),
+                    scanNote = outcome.message
+                )
+                report.value = ReportBuilder.build(fr)
+                fullReport.value = fr
             } finally {
                 reportBusy.value = false
             }

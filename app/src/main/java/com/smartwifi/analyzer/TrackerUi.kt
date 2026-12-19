@@ -1,5 +1,23 @@
 package com.smartwifi.analyzer
 
+import android.app.Activity
+import android.content.Context
+import android.content.Intent
+import android.net.VpnService
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.produceState
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -35,18 +53,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val services = linkedMapOf(
-    "WhatsApp" to listOf("web.whatsapp.com", "g.whatsapp.net", "mmg.whatsapp.net", "static.whatsapp.net"),
-    "YouTube" to listOf("www.youtube.com", "i.ytimg.com", "youtubei.googleapis.com", "redirector.googlevideo.com"),
-    "Facebook" to listOf("www.facebook.com", "graph.facebook.com", "static.xx.fbcdn.net", "scontent.xx.fbcdn.net"),
-    "Instagram" to listOf("www.instagram.com", "i.instagram.com", "scontent.cdninstagram.com"),
-    "TikTok" to listOf("www.tiktok.com", "api.tiktokv.com", "v16m.tiktokcdn.com"),
-    "imo" to listOf("imo.im", "www.imo.im", "cdn.imo.im"),
-    "Telegram" to listOf("web.telegram.org", "telegram.org", "t.me"),
-    "Google" to listOf("www.google.com", "dns.google", "www.gstatic.com"),
-    "Netflix" to listOf("www.netflix.com", "api-global.netflix.com")
-)
-
 private val cdns = listOf(
     "cdnjs.cloudflare.com", "www.gstatic.com", "static.xx.fbcdn.net", "cdn.jsdelivr.net",
     "a248.e.akamai.net", "ajax.aspnetcdn.com", "cdn.fastly.net", "d1.awsstatic.com",
@@ -61,7 +67,7 @@ fun TrackerScreen(vm: AppViewModel) {
             UnderTabs(listOf("Apps", "Route", "CDN"), tab) { tab = it }
         }
         when (tab) {
-            0 -> AppsTab(vm)
+            0 -> AppsTab()
             1 -> RouteTab(vm)
             else -> CdnTab(vm)
         }
@@ -100,12 +106,46 @@ private fun ProbeList(rows: List<ProbeRow>) {
     }
 }
 
+private fun loadApps(ctx: Context): List<Pair<String, String>> {
+    val pm = ctx.packageManager
+    return pm.getInstalledApplications(0)
+        .filter { it.packageName != ctx.packageName && pm.getLaunchIntentForPackage(it.packageName) != null }
+        .map { it.packageName to pm.getApplicationLabel(it).toString() }
+        .sortedBy { it.second.lowercase() }
+}
+
 @Composable
-private fun AppsTab(vm: AppViewModel) {
-    val rows by vm.probes.collectAsState()
-    val busy by vm.probing.collectAsState()
+private fun AppsTab() {
+    val ctx = LocalContext.current
+    val running by CaptureState.running.collectAsState()
+    val conns by CaptureState.conns.collectAsState()
+    val apps by CaptureState.apps.collectAsState()
+    val up by CaptureState.totalUp.collectAsState()
+    val down by CaptureState.totalDown.collectAsState()
+    val total by CaptureState.total.collectAsState()
+    val err by CaptureState.error.collectAsState()
+    val owners by CaptureState.owners.collectAsState()
+    val target by CaptureState.target.collectAsState()
+
     var open by remember { mutableStateOf(false) }
     var sel by remember { mutableStateOf<String?>(null) }
+    var filter by remember { mutableStateOf<String?>(null) }
+    var expanded by remember { mutableStateOf<Long?>(null) }
+
+    val installed by produceState(emptyList<Pair<String, String>>()) {
+        value = withContext(Dispatchers.Default) { loadApps(ctx) }
+    }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        if (r.resultCode == Activity.RESULT_OK) CaptureService.start(ctx, sel)
+    }
+    LaunchedEffect(expanded) {
+        val id = expanded
+        if (id != null) conns.firstOrNull { it.id == id }?.let { CaptureState.lookupOwner(it.ip) }
+    }
+
+    val selLabel = sel?.let { p -> installed.firstOrNull { it.first == p }?.second ?: p } ?: "All apps"
+    val shown = if (filter == null) conns else conns.filter { (it.pkg.ifEmpty { it.app }) == filter }
+    val df = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
@@ -116,37 +156,155 @@ private fun AppsTab(vm: AppViewModel) {
                 Box(Modifier.weight(1f)) {
                     Row(
                         Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF0F3F9))
-                            .clickable { open = true }.padding(horizontal = 16.dp, vertical = 16.dp),
+                            .clickable(enabled = !running) { open = true }.padding(horizontal = 16.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("▦  ", color = Muted)
-                        Text(sel ?: "Select an app", color = if (sel == null) Muted else Ink, modifier = Modifier.weight(1f))
+                        Text(
+                            if (running) (target?.let { t -> installed.firstOrNull { it.first == t }?.second ?: t } ?: "All apps") else selLabel,
+                            color = Ink, modifier = Modifier.weight(1f), maxLines = 1
+                        )
                         Text("⌄", color = Muted)
                     }
                     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                        DropdownMenuItem(text = { Text("All apps") }, onClick = { sel = "All apps"; open = false })
-                        services.keys.forEach { k ->
-                            DropdownMenuItem(text = { Text(k) }, onClick = { sel = k; open = false })
+                        DropdownMenuItem(text = { Text("All apps") }, onClick = { sel = null; filter = null; open = false })
+                        installed.forEach { (pkg, name) ->
+                            DropdownMenuItem(text = { Text(name) }, onClick = { sel = pkg; filter = null; open = false })
                         }
                     }
                 }
                 Spacer(Modifier.width(10.dp))
-                PlayButton(busy) {
-                    if (!busy) {
-                        val hosts = if (sel == null || sel == "All apps") services.values.flatten() else services[sel] ?: emptyList()
-                        vm.runProbe(hosts)
+                PlayButton(running) {
+                    if (running) {
+                        CaptureService.stop(ctx)
+                    } else {
+                        val i = VpnService.prepare(ctx)
+                        if (i != null) launcher.launch(i) else CaptureService.start(ctx, sel)
                     }
                 }
             }
+            if (running) {
+                Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Dot(Green)
+                    Text("  Capturing · $total connections · ↑ ${fmtB(up)}  ↓ ${fmtB(down)}", fontSize = 12.sp, color = Ink)
+                }
+            }
         }
-        if (rows.isEmpty()) {
+        err?.let { Text(it, color = Red, fontSize = 13.sp) }
+
+        if (conns.isEmpty()) {
             EmptyState(
-                if (busy) "Checking…" else "Nothing captured yet",
-                "Pick one app, or All apps, and press start. Every server it talks to — the IP, who owns it and the latency — shows up here."
+                if (running) "Waiting for traffic…" else "Nothing captured yet",
+                "Pick one app, or All apps, and press start. Every connection — the IP, who owns it and how much it moves — shows up here."
+            )
+            Text(
+                "Capture uses Android's VPN slot on this phone. Nothing leaves your device.",
+                fontSize = 11.sp, color = Muted, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
             )
         } else {
-            ProbeList(rows)
+            Panel {
+                Row(Modifier.fillMaxWidth()) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Connections", fontSize = 12.sp, color = Muted)
+                        Text("$total", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Upload", fontSize = 12.sp, color = Muted)
+                        Text(fmtB(up), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Green)
+                    }
+                    Column(Modifier.weight(1f)) {
+                        Text("Download", fontSize = 12.sp, color = Muted)
+                        Text(fmtB(down), fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Blue)
+                    }
+                }
+            }
+
+            if (apps.size > 1) {
+                Panel {
+                    Text("Apps", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                    apps.take(15).forEach { a ->
+                        val key = a.pkg
+                        Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(1.dp).background(Line))
+                        Row(
+                            Modifier.fillMaxWidth().clickable { filter = if (filter == key) null else key }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(Modifier.weight(1f)) {
+                                Text(
+                                    a.name, fontWeight = FontWeight.SemiBold, maxLines = 1,
+                                    color = if (filter == key) Blue else Ink
+                                )
+                                Text("${a.conns} connections", fontSize = 11.sp, color = Muted)
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("↓ ${fmtB(a.down)}", fontSize = 12.sp, color = Blue)
+                                Text("↑ ${fmtB(a.up)}", fontSize = 12.sp, color = Green)
+                            }
+                        }
+                    }
+                    if (filter != null) {
+                        Text(
+                            "Show all apps", color = Blue, fontWeight = FontWeight.SemiBold,
+                            modifier = Modifier.padding(top = 4.dp).clickable { filter = null }
+                        )
+                    }
+                }
+            }
+
+            Panel {
+                Text("Connections", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                shown.forEach { c ->
+                    Box(Modifier.fillMaxWidth().padding(top = 6.dp).height(1.dp).background(Line))
+                    Column(
+                        Modifier.fillMaxWidth().clickable { expanded = if (expanded == c.id) null else c.id }
+                            .padding(vertical = 9.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Dot(if (c.closed) Muted else Green)
+                            Spacer(Modifier.width(10.dp))
+                            Column(Modifier.weight(1f)) {
+                                Text(c.host ?: c.ip, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Ink, maxLines = 1)
+                                Text(
+                                    "${c.proto} · ${c.ip}:${c.port}" + (if (target == null) " · ${c.app}" else ""),
+                                    fontSize = 11.sp, color = Muted, maxLines = 1
+                                )
+                            }
+                            Column(horizontalAlignment = Alignment.End) {
+                                Text("↓ ${fmtB(c.down)}", fontSize = 12.sp, color = Blue)
+                                Text("↑ ${fmtB(c.up)}", fontSize = 12.sp, color = Green)
+                            }
+                        }
+                        if (expanded == c.id) {
+                            Column(Modifier.padding(start = 18.dp, top = 6.dp)) {
+                                Text("App: ${c.app}" + (if (c.pkg.isNotEmpty()) " (${c.pkg})" else ""), fontSize = 12.sp, color = Ink)
+                                Text("Owner: ${owners[c.ip] ?: "looking up…"}", fontSize = 12.sp, color = Ink)
+                                Text(
+                                    "Started ${df.format(Date(c.start))} · active ${(c.last - c.start) / 1000}s · " +
+                                        (if (c.closed) "closed" else "open"),
+                                    fontSize = 12.sp, color = Muted
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                Button(
+                    onClick = {
+                        val send = Intent(Intent.ACTION_SEND).apply {
+                            type = "text/plain"
+                            putExtra(Intent.EXTRA_SUBJECT, "Traffic capture")
+                            putExtra(Intent.EXTRA_TEXT, CaptureState.exportText())
+                        }
+                        ctx.startActivity(Intent.createChooser(send, "Share capture via"))
+                    },
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Green)
+                ) { Text("Share capture") }
+                OutlinedButton(onClick = { CaptureState.clear(); filter = null }, shape = RoundedCornerShape(12.dp)) { Text("Clear") }
+            }
         }
+        Spacer(Modifier.height(6.dp))
     }
 }
 
