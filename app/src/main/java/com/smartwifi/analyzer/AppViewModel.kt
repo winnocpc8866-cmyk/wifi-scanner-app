@@ -371,9 +371,34 @@ class AppViewModel(private val app: Application) : AndroidViewModel(app) {
                 val ci = WifiTools.connectionInfo(app)
                 conn.value = ci
                 val probesR = targets(ci.gateway, firstDns(ci)).map { t -> async { probe(t) } }.awaitAll()
-                val dns = listOf("google.com", "facebook.com", "youtube.com")
+                val dns = listOf("google.com", "facebook.com", "youtube.com", "cloudflare.com", "wikipedia.org")
                     .map { h -> async { h to Net.dnsTime(h) } }.awaitAll()
-                report.value = ReportBuilder.build(ci, networks.value, probesR, dns, outcome.message)
+
+                // Full diagnosis includes a real download/upload test, not just a separate dashboard action.
+                speed.value = SpeedState(running = true, phase = "Full diagnosis: download test…")
+                val down = Net.speedDown { v -> speed.value = speed.value.copy(down = v) }
+                speed.value = speed.value.copy(phase = "Full diagnosis: upload test…", down = down)
+                val up = Net.speedUp { v -> speed.value = speed.value.copy(up = v) }
+                val pingResults = (1..8).map { Net.ping("1.1.1.1") }
+                val pingSamples = pingResults.filterNotNull()
+                val jitter = if (pingSamples.size > 1) {
+                    pingSamples.zipWithNext { a, b -> kotlin.math.abs(a - b) }.average()
+                } else null
+                val packetLoss = (pingResults.count { it == null } * 100.0) / pingResults.size
+                val completedSpeed = SpeedState(
+                    running = false, down = down, up = up,
+                    pingMs = if (pingSamples.isEmpty()) null else pingSamples.average(),
+                    time = SimpleDateFormat("d MMM yyyy, h:mm a", Locale.US).format(Date())
+                )
+                speed.value = completedSpeed
+                report.value = ReportBuilder.build(ci, networks.value, probesR, dns, outcome.message) +
+                    "\\n\\n--- SPEED & QUALITY TEST ---\\n" +
+                    "Download : ${down?.let { String.format(Locale.US, "%.2f Mbps", it) } ?: "FAILED"}\\n" +
+                    "Upload   : ${up?.let { String.format(Locale.US, "%.2f Mbps", it) } ?: "FAILED"}\\n" +
+                    "Latency  : ${completedSpeed.pingMs?.let { String.format(Locale.US, "%.1f ms", it) } ?: "FAILED"}\\n" +
+                    "Jitter   : ${jitter?.let { String.format(Locale.US, "%.1f ms", it) } ?: "N/A"}\\n" +
+                    "Packet loss: ${if (pingSamples.isEmpty()) "N/A" else String.format(Locale.US, "%.1f%% (%d/8 probes)", packetLoss, pingResults.count { it == null })}\\n" +
+                    "Note: Speed results depend on the test server, device and current network load."
             } finally {
                 reportBusy.value = false
             }
