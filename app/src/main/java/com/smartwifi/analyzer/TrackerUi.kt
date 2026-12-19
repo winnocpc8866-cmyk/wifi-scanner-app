@@ -4,6 +4,10 @@ import android.app.Activity
 import android.content.Context
 import android.content.Intent
 import android.net.VpnService
+import androidx.compose.foundation.Image
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.core.graphics.drawable.toBitmap
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.material3.Button
@@ -106,12 +110,33 @@ private fun ProbeList(rows: List<ProbeRow>) {
     }
 }
 
-private fun loadApps(ctx: Context): List<Pair<String, String>> {
+class AppItem(val pkg: String, val name: String, val icon: ImageBitmap?)
+
+private fun loadApps(ctx: Context): List<AppItem> {
     val pm = ctx.packageManager
     return pm.getInstalledApplications(0)
         .filter { it.packageName != ctx.packageName && pm.getLaunchIntentForPackage(it.packageName) != null }
-        .map { it.packageName to pm.getApplicationLabel(it).toString() }
-        .sortedBy { it.second.lowercase() }
+        .map { ai ->
+            val icon = try {
+                pm.getApplicationIcon(ai).toBitmap(96, 96).asImageBitmap()
+            } catch (_: Throwable) {
+                null
+            }
+            AppItem(ai.packageName, pm.getApplicationLabel(ai).toString(), icon)
+        }
+        .sortedBy { it.name.lowercase() }
+}
+
+@Composable
+private fun AppIcon(icon: ImageBitmap?, name: String, size: Int = 32) {
+    if (icon != null) {
+        Image(icon, null, Modifier.size(size.dp).clip(RoundedCornerShape((size / 4).dp)))
+    } else {
+        Box(
+            Modifier.size(size.dp).clip(RoundedCornerShape((size / 4).dp)).background(Color(0xFFE3E8F1)),
+            contentAlignment = Alignment.Center
+        ) { Text(name.take(1).uppercase(), fontSize = (size / 2).sp, color = Muted, fontWeight = FontWeight.Bold) }
+    }
 }
 
 @Composable
@@ -132,7 +157,7 @@ private fun AppsTab() {
     var filter by remember { mutableStateOf<String?>(null) }
     var expanded by remember { mutableStateOf<Long?>(null) }
 
-    val installed by produceState(emptyList<Pair<String, String>>()) {
+    val installed by produceState(emptyList<AppItem>()) {
         value = withContext(Dispatchers.Default) { loadApps(ctx) }
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -143,7 +168,9 @@ private fun AppsTab() {
         if (id != null) conns.firstOrNull { it.id == id }?.let { CaptureState.lookupOwner(it.ip) }
     }
 
-    val selLabel = sel?.let { p -> installed.firstOrNull { it.first == p }?.second ?: p } ?: "All apps"
+    val icons = remember(installed) { installed.associate { it.pkg to it.icon } }
+    val selLabel = sel?.let { p -> installed.firstOrNull { it.pkg == p }?.name ?: p } ?: "All apps"
+    val activePkg = if (running) target else sel
     val shown = if (filter == null) conns else conns.filter { (it.pkg.ifEmpty { it.app }) == filter }
     val df = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
 
@@ -159,17 +186,26 @@ private fun AppsTab() {
                             .clickable(enabled = !running) { open = true }.padding(horizontal = 16.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("▦  ", color = Muted)
+                        if (activePkg != null) AppIcon(icons[activePkg], selLabel, 28) else Text("▦", color = Muted, fontSize = 20.sp)
+                        Spacer(Modifier.width(12.dp))
                         Text(
-                            if (running) (target?.let { t -> installed.firstOrNull { it.first == t }?.second ?: t } ?: "All apps") else selLabel,
+                            if (running) (target?.let { t -> installed.firstOrNull { it.pkg == t }?.name ?: t } ?: "All apps") else selLabel,
                             color = Ink, modifier = Modifier.weight(1f), maxLines = 1
                         )
                         Text("⌄", color = Muted)
                     }
                     DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                        DropdownMenuItem(text = { Text("All apps") }, onClick = { sel = null; filter = null; open = false })
-                        installed.forEach { (pkg, name) ->
-                            DropdownMenuItem(text = { Text(name) }, onClick = { sel = pkg; filter = null; open = false })
+                        DropdownMenuItem(
+                            text = { Text("All apps", fontWeight = FontWeight.SemiBold) },
+                            leadingIcon = { Text("▦", fontSize = 22.sp, color = Muted) },
+                            onClick = { sel = null; filter = null; open = false }
+                        )
+                        installed.forEach { app ->
+                            DropdownMenuItem(
+                                text = { Text(app.name, maxLines = 1) },
+                                leadingIcon = { AppIcon(app.icon, app.name, 34) },
+                                onClick = { sel = app.pkg; filter = null; open = false }
+                            )
                         }
                     }
                 }
@@ -229,6 +265,8 @@ private fun AppsTab() {
                             Modifier.fillMaxWidth().clickable { filter = if (filter == key) null else key }.padding(vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically
                         ) {
+                            AppIcon(icons[a.pkg], a.name, 34)
+                            Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(
                                     a.name, fontWeight = FontWeight.SemiBold, maxLines = 1,
@@ -260,7 +298,11 @@ private fun AppsTab() {
                             .padding(vertical = 9.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Dot(if (c.closed) Muted else Green)
+                            if (target == null) {
+                                AppIcon(icons[c.pkg], c.app, 30)
+                            } else {
+                                Dot(if (c.closed) Muted else Green)
+                            }
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text(c.host ?: c.ip, fontWeight = FontWeight.SemiBold, fontSize = 14.sp, color = Ink, maxLines = 1)
