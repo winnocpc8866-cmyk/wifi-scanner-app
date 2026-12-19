@@ -134,7 +134,7 @@ fun ReportScreen(vm: AppViewModel, onBack: () -> Unit) {
                 val sc = r.score
                 val col = if (sc >= 70) Green else if (sc >= 50) Amber else Red
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Gauge(sc, col, "", size = 92, fontSp = 22)
+                    Gauge(sc, col, "", diameter = 92, fontSp = 22)
                     Spacer(Modifier.width(16.dp))
                     Column {
                         Text("Network health", fontSize = 12.sp, color = Muted)
