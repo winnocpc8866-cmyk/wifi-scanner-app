@@ -92,3 +92,18 @@ data class SpeedState(
     val pingMs: Double? = null,
     val time: String = ""
 )
+
+data class IspInfo(
+    val name: String,
+    val ip: String,
+    val asn: String,
+    val org: String,
+    val place: String,
+    val tz: String
+)
+
+data class ProbeRow(val host: String, val ip: String?, val owner: String?, val ms: Double?)
+
+data class Hop(val ttl: Int, val ip: String?, val ms: Double?, val reached: Boolean = false)
+
+data class Device(val ip: String, val ms: Double?, val label: String)

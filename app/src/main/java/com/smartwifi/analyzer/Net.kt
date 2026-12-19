@@ -5,6 +5,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.net.ConnectException
 import java.net.HttpURLConnection
+import java.net.Inet4Address
 import java.net.URL
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -89,21 +90,81 @@ object Net {
         }
     }
 
-    /** Returns (ISP name, public IP) or null. */
-    suspend fun ispInfo(): Pair<String, String>? = withContext(Dispatchers.IO) {
+    /** ISP / owner info for our public IP (ip == null) or for any given IP. */
+    suspend fun ispInfo(ip: String? = null): IspInfo? = withContext(Dispatchers.IO) {
         var c: HttpURLConnection? = null
         try {
-            c = URL("https://ipwho.is/").openConnection() as HttpURLConnection
+            c = URL("https://ipwho.is/" + (ip ?: "")).openConnection() as HttpURLConnection
             c.connectTimeout = 4000
             c.readTimeout = 4000
             val j = JSONObject(c.inputStream.bufferedReader().readText())
-            val ip = j.optString("ip")
-            val isp = j.optJSONObject("connection")?.optString("isp").orEmpty().ifEmpty { "Internet" }
-            if (ip.isEmpty()) null else isp to ip
+            val rip = j.optString("ip")
+            if (rip.isEmpty() || !j.optBoolean("success", true)) {
+                null
+            } else {
+                val con = j.optJSONObject("connection")
+                val org = con?.optString("org").orEmpty()
+                val isp = con?.optString("isp").orEmpty()
+                val asn = con?.optInt("asn", 0) ?: 0
+                val place = listOf(j.optString("city"), j.optString("region"), j.optString("country"))
+                    .filter { it.isNotEmpty() }.joinToString(", ")
+                IspInfo(
+                    name = isp.ifEmpty { org }.ifEmpty { "Internet" },
+                    ip = rip,
+                    asn = if (asn > 0) "AS$asn" else "-",
+                    org = org.ifEmpty { isp },
+                    place = place,
+                    tz = j.optJSONObject("timezone")?.optString("id").orEmpty()
+                )
+            }
         } catch (e: Exception) {
             null
         } finally {
             c?.disconnect()
+        }
+    }
+
+    suspend fun resolve(host: String): String? = withContext(Dispatchers.IO) {
+        try {
+            val all = InetAddress.getAllByName(host)
+            (all.firstOrNull { it is Inet4Address } ?: all.firstOrNull())?.hostAddress
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    /** ICMP only, 1 second timeout. Used for LAN sweeps. */
+    suspend fun pingFast(host: String): Double? = withContext(Dispatchers.IO) {
+        when (val r = icmp(host, 1)) {
+            is Icmp.Ok -> r.ms
+            else -> null
+        }
+    }
+
+    /** One traceroute probe using ping with a limited TTL. */
+    suspend fun hop(host: String, ttl: Int): Hop = withContext(Dispatchers.IO) {
+        val t0 = System.nanoTime()
+        var proc: Process? = null
+        try {
+            proc = ProcessBuilder("/system/bin/ping", "-c", "1", "-t", ttl.toString(), "-W", "2", host)
+                .redirectErrorStream(true).start()
+            if (!proc.waitFor(5, TimeUnit.SECONDS)) {
+                proc.destroyForcibly()
+                Hop(ttl, null, null)
+            } else {
+                val out = proc.inputStream.bufferedReader().readText()
+                val wall = (System.nanoTime() - t0) / 1e6
+                val ip = Regex("[Ff]rom\\s+([0-9a-fA-F:.]+)").find(out)?.groupValues?.get(1)?.trimEnd(':')
+                val t = timeRegex.find(out)?.groupValues?.get(1)?.toDoubleOrNull()
+                Hop(ttl, ip, if (ip != null) (t ?: wall) else null, t != null && out.contains("bytes from"))
+            }
+        } catch (e: Exception) {
+            Hop(ttl, null, null)
+        } finally {
+            try {
+                proc?.destroy()
+            } catch (_: Exception) {
+            }
         }
     }
 
