@@ -38,7 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: () -> Unit, onOpenCache: () -> Unit) {
+fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: (String, String) -> Unit, onOpenCache: () -> Unit) {
     val ctx = androidx.compose.ui.platform.LocalContext.current
     val conn by vm.conn.collectAsState()
     val nets by vm.networks.collectAsState()
@@ -189,7 +189,13 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: () -> Uni
             )
             BigButton(if (speed.running) "Testing…" else "Start speed test", enabled = !speed.running) { vm.runSpeedTest() }
             Spacer(Modifier.height(8.dp))
-            BigButton("Test with Fast.com", outlined = true) { onOpenFast() }
+            Text("More speed test sites", fontSize = 12.sp, color = Muted)
+            Spacer(Modifier.height(8.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+                SiteTile("Fast.com", Color(0xFFE5202E)) { onOpenFast("Fast.com", "https://fast.com/") }
+                SiteTile("Speedtest", Color(0xFF141526)) { onOpenFast("Speedtest.net", "https://www.speedtest.net/") }
+                SiteTile("GFiber", Color(0xFF16A265)) { onOpenFast("GFiber speed test", "https://gfiber.com/speedtest") }
+            }
             fast?.let { f ->
                 if (f.done) {
                     Text(
@@ -293,6 +299,24 @@ private fun PingRow(s: PingStat, editing: Boolean, expanded: Boolean, onClick: (
                 fontSize = 12.sp, color = Muted, modifier = Modifier.padding(start = 18.dp)
             )
         }
+    }
+}
+
+@Composable
+private fun SiteTile(label: String, color: Color, onClick: () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(64.dp).background(color, RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
+            androidx.compose.foundation.Canvas(Modifier.size(38.dp)) {
+                val sw = 4.dp.toPx()
+                drawArc(Color.White, 150f, 240f, false, androidx.compose.ui.geometry.Offset(sw, sw),
+                    androidx.compose.ui.geometry.Size(size.width - 2 * sw, size.height - 2 * sw),
+                    style = androidx.compose.ui.graphics.drawscope.Stroke(sw, cap = androidx.compose.ui.graphics.StrokeCap.Round))
+                drawLine(Color.White, center, androidx.compose.ui.geometry.Offset(size.width * 0.72f, size.height * 0.3f), sw, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawCircle(Color.White, sw * 0.9f, center)
+            }
+        }
+        Spacer(Modifier.height(6.dp))
+        Text(label, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Ink)
     }
 }
 

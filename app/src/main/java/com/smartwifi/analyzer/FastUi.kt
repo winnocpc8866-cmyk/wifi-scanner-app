@@ -58,7 +58,8 @@ private const val READ_JS = """
 
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-fun FastScreen(vm: AppViewModel, onBack: () -> Unit) {
+fun FastScreen(vm: AppViewModel, title: String, url: String, onBack: () -> Unit) {
+    val isFast = url.contains("fast.com")
     val ctx = LocalContext.current
     val fast by vm.fast.collectAsState()
     var web by remember { mutableStateOf<WebView?>(null) }
@@ -71,6 +72,7 @@ fun FastScreen(vm: AppViewModel, onBack: () -> Unit) {
         while (true) {
             delay(1000)
             val w = web ?: continue
+            if (!isFast) continue
             try {
                 w.evaluateJavascript(READ_JS) { raw ->
                     try {
@@ -102,13 +104,13 @@ fun FastScreen(vm: AppViewModel, onBack: () -> Unit) {
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             OutlinedButton(onClick = onBack, shape = RoundedCornerShape(12.dp)) { Text("←", color = Ink) }
-            Text("Fast.com speed test", fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
+            Text(title, fontSize = 20.sp, fontWeight = FontWeight.Bold, color = Ink, modifier = Modifier.weight(1f))
             Button(
-                onClick = { err = null; loading = true; web?.loadUrl("https://fast.com/") }, shape = RoundedCornerShape(12.dp),
+                onClick = { err = null; loading = true; web?.loadUrl(url) }, shape = RoundedCornerShape(12.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Blue)
             ) { Text("Restart", fontSize = 13.sp, color = Color.White) }
         }
-        fast?.let { f ->
+        if (isFast) fast?.let { f ->
             Text(
                 "${f.down} ${f.unit}" + (f.up?.let { "   ↑ $it" } ?: "") + (f.latency?.let { "   $it ms" } ?: ""),
                 fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = Blue,
@@ -118,7 +120,7 @@ fun FastScreen(vm: AppViewModel, onBack: () -> Unit) {
         if (loading) LinearProgressIndicator(Modifier.fillMaxWidth(), color = Blue, trackColor = Chip)
         err?.let {
             Text(
-                "Fast.com লোড হয়নি: $it", color = Red, fontSize = 12.sp,
+                "$title লোড হয়নি: $it", color = Red, fontSize = 12.sp,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
         }
@@ -146,7 +148,7 @@ fun FastScreen(vm: AppViewModel, onBack: () -> Unit) {
                                 if (request?.isForMainFrame == true) { loading = false; err = error?.description?.toString() }
                             }
                         }
-                        loadUrl("https://fast.com/")
+                        loadUrl(url)
                         web = this
                     }
                 }

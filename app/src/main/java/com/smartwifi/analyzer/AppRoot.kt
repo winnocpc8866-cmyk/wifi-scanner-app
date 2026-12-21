@@ -29,6 +29,8 @@ fun AppRoot(vm: AppViewModel) {
     var tab by remember { mutableIntStateOf(0) }
     var showReport by remember { mutableStateOf(false) }
     var showFast by remember { mutableStateOf(false) }
+    var webTitle by remember { mutableStateOf("Fast.com") }
+    var webUrl by remember { mutableStateOf("https://fast.com/") }
     var showCache by remember { mutableStateOf(false) }
 
     val perms = remember {
@@ -60,12 +62,12 @@ fun AppRoot(vm: AppViewModel) {
             if (showCache) {
                 CacheScreen(vm, onBack = { showCache = false })
             } else if (showFast) {
-                FastScreen(vm, onBack = { showFast = false })
+                FastScreen(vm, webTitle, webUrl, onBack = { showFast = false })
             } else if (showReport) {
                 ReportScreen(vm, onBack = { showReport = false })
             } else {
                 when (tab) {
-                    0 -> HomeScreen(vm, onOpenReport = { showReport = true }, onOpenFast = { showFast = true }, onOpenCache = { showCache = true })
+                    0 -> HomeScreen(vm, onOpenReport = { showReport = true }, onOpenFast = { t, u -> webTitle = t; webUrl = u; showFast = true }, onOpenCache = { showCache = true })
                     1 -> WifiScreen(vm)
                     2 -> NearbyScreen(vm)
                     3 -> TrackerScreen(vm)
