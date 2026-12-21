@@ -23,6 +23,8 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -57,23 +59,16 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val cdns = listOf(
-    "cdnjs.cloudflare.com", "www.gstatic.com", "static.xx.fbcdn.net", "cdn.jsdelivr.net",
-    "a248.e.akamai.net", "ajax.aspnetcdn.com", "cdn.fastly.net", "d1.awsstatic.com",
-    "images.apple.com", "upload.wikimedia.org"
-)
-
 @Composable
 fun TrackerScreen(vm: AppViewModel) {
     var tab by remember { mutableIntStateOf(0) }
     Column(Modifier.fillMaxSize()) {
         Column(Modifier.padding(horizontal = 14.dp)) {
-            UnderTabs(listOf("Apps", "Route", "CDN"), tab) { tab = it }
+            UnderTabs(listOf("Apps", "Route"), tab) { tab = it }
         }
         when (tab) {
             0 -> AppsTab()
-            1 -> RouteTab(vm)
-            else -> CdnTab(vm)
+            else -> RouteTab(vm)
         }
     }
 }
@@ -115,7 +110,7 @@ class AppItem(val pkg: String, val name: String, val icon: ImageBitmap?)
 private fun loadApps(ctx: Context): List<AppItem> {
     val pm = ctx.packageManager
     return pm.getInstalledApplications(0)
-        .filter { it.packageName != ctx.packageName && pm.getLaunchIntentForPackage(it.packageName) != null }
+        .filter { it.packageName != ctx.packageName }
         .map { ai ->
             val icon = try {
                 pm.getApplicationIcon(ai).toBitmap(96, 96).asImageBitmap()
@@ -140,6 +135,31 @@ private fun AppIcon(icon: ImageBitmap?, name: String, size: Int = 32) {
 }
 
 @Composable
+private fun TickRow(icon: ImageBitmap?, name: String, sub: String, checked: Boolean, enabled: Boolean, onClick: () -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onClick).padding(vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        if (icon == null && name == "All Apps") {
+            Box(Modifier.size(38.dp).clip(RoundedCornerShape(10.dp)).background(Grad), contentAlignment = Alignment.Center) {
+                Text("▦", color = Color.White, fontSize = 18.sp)
+            }
+        } else AppIcon(icon, name, 38)
+        Spacer(Modifier.width(12.dp))
+        Column(Modifier.weight(1f)) {
+            Text(name, fontWeight = FontWeight.SemiBold, color = Ink, maxLines = 1, fontSize = 14.sp)
+            Text(sub, fontSize = 10.sp, color = Muted, maxLines = 1)
+        }
+        Box(
+            Modifier.size(26.dp).clip(RoundedCornerShape(8.dp))
+                .background(if (checked) Blue else Color.Transparent)
+                .border(1.5.dp, if (checked) Blue else Muted, RoundedCornerShape(8.dp)),
+            contentAlignment = Alignment.Center
+        ) { if (checked) Text("✓", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold) }
+    }
+}
+
+@Composable
 private fun AppsTab() {
     val ctx = LocalContext.current
     val running by CaptureState.running.collectAsState()
@@ -152,8 +172,8 @@ private fun AppsTab() {
     val owners by CaptureState.owners.collectAsState()
     val target by CaptureState.target.collectAsState()
 
-    var open by remember { mutableStateOf(false) }
-    var sel by remember { mutableStateOf<String?>(null) }
+    val selected = remember { androidx.compose.runtime.mutableStateListOf<String>() }
+    var query by remember { mutableStateOf("") }
     var filter by remember { mutableStateOf<String?>(null) }
     var expanded by remember { mutableStateOf<Long?>(null) }
 
@@ -161,7 +181,7 @@ private fun AppsTab() {
         value = withContext(Dispatchers.Default) { loadApps(ctx) }
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
-        if (r.resultCode == Activity.RESULT_OK) CaptureService.start(ctx, sel)
+        if (r.resultCode == Activity.RESULT_OK) CaptureService.start(ctx, selected.toList())
     }
     LaunchedEffect(expanded) {
         val id = expanded
@@ -169,8 +189,6 @@ private fun AppsTab() {
     }
 
     val icons = remember(installed) { installed.associate { it.pkg to it.icon } }
-    val selLabel = sel?.let { p -> installed.firstOrNull { it.pkg == p }?.name ?: p } ?: "All apps"
-    val activePkg = if (running) target else sel
     val shown = if (filter == null) conns else conns.filter { (it.pkg.ifEmpty { it.app }) == filter }
     val df = remember { SimpleDateFormat("HH:mm:ss", Locale.US) }
 
@@ -180,42 +198,19 @@ private fun AppsTab() {
     ) {
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1f)) {
-                    Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Chip)
-                            .clickable(enabled = !running) { open = true }.padding(horizontal = 16.dp, vertical = 16.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        if (activePkg != null) AppIcon(icons[activePkg], selLabel, 28) else Text("▦", color = Muted, fontSize = 20.sp)
-                        Spacer(Modifier.width(12.dp))
-                        Text(
-                            if (running) (target?.let { t -> installed.firstOrNull { it.pkg == t }?.name ?: t } ?: "All apps") else selLabel,
-                            color = Ink, modifier = Modifier.weight(1f), maxLines = 1
-                        )
-                        Text("⌄", color = Muted)
-                    }
-                    DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                        DropdownMenuItem(
-                            text = { Text("All apps", fontWeight = FontWeight.SemiBold) },
-                            leadingIcon = { Text("▦", fontSize = 22.sp, color = Muted) },
-                            onClick = { sel = null; filter = null; open = false }
-                        )
-                        installed.forEach { app ->
-                            DropdownMenuItem(
-                                text = { Text(app.name, maxLines = 1) },
-                                leadingIcon = { AppIcon(app.icon, app.name, 34) },
-                                onClick = { sel = app.pkg; filter = null; open = false }
-                            )
-                        }
-                    }
+                Column(Modifier.weight(1f)) {
+                    Text("Packet capture", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+                    Text(
+                        if (selected.isEmpty()) "সব App (All Apps)" else "${selected.size}টি App নির্বাচিত",
+                        fontSize = 12.sp, color = Muted
+                    )
                 }
-                Spacer(Modifier.width(10.dp))
                 PlayButton(running) {
                     if (running) {
                         CaptureService.stop(ctx)
                     } else {
                         val i = VpnService.prepare(ctx)
-                        if (i != null) launcher.launch(i) else CaptureService.start(ctx, sel)
+                        if (i != null) launcher.launch(i) else CaptureService.start(ctx, selected.toList())
                     }
                 }
             }
@@ -226,12 +221,35 @@ private fun AppsTab() {
                 }
             }
         }
+
+        // app list with tick boxes
+        Panel {
+            OutlinedTextField(
+                value = query, onValueChange = { query = it }, singleLine = true,
+                label = { Text("App খুঁজুন") }, modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp)
+            )
+            Spacer(Modifier.height(8.dp))
+            val list = installed.filter { query.isBlank() || it.name.contains(query, true) || it.pkg.contains(query, true) }
+            androidx.compose.foundation.lazy.LazyColumn(Modifier.fillMaxWidth().height(380.dp)) {
+                item {
+                    TickRow(null, "All Apps", "সব App-এর traffic", selected.isEmpty(), !running) { selected.clear() }
+                }
+                items(list.size) { i ->
+                    val app = list[i]
+                    TickRow(app.icon, app.name, app.pkg, app.pkg in selected, !running) {
+                        if (app.pkg in selected) selected.remove(app.pkg) else selected.add(app.pkg)
+                    }
+                }
+            }
+            if (installed.isEmpty()) Text("App list লোড হচ্ছে…", fontSize = 12.sp, color = Muted)
+        }
         err?.let { Text(it, color = Red, fontSize = 13.sp) }
 
         if (conns.isEmpty()) {
             EmptyState(
                 if (running) "Waiting for traffic…" else "Nothing captured yet",
-                "Pick one app, or All apps, and press start. Every connection — the IP, who owns it and how much it moves — shows up here."
+                "Tick করে App বেছে নিন (বা All Apps) এবং start চাপুন. Every connection — the IP, who owns it and how much it moves — shows up here."
             )
             Text(
                 "Capture uses Android's VPN slot on this phone. Nothing leaves your device.",
@@ -399,18 +417,4 @@ private fun hopKind(ip: String): String = when {
     ip.startsWith("192.168.") || ip.startsWith("10.") || ip.matches(Regex("172\\.(1[6-9]|2\\d|3[01])\\..*")) -> "Local / private network"
     ip.startsWith("100.64.") || ip.startsWith("100.65.") || ip.startsWith("100.66.") -> "ISP (carrier-grade NAT)"
     else -> "Public router"
-}
-
-@Composable
-private fun CdnTab(vm: AppViewModel) {
-    val rows by vm.probes.collectAsState()
-    val busy by vm.probing.collectAsState()
-    Column(
-        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text("Check which CDN edge servers answer for you and how fast.", fontSize = 13.sp, color = Muted)
-        BigButton(if (busy) "Testing…" else "Test CDNs", enabled = !busy) { vm.runProbe(cdns) }
-        if (rows.isNotEmpty()) ProbeList(rows)
-    }
 }

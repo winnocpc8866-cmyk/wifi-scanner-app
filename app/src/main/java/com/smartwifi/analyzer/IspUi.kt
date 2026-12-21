@@ -22,7 +22,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun IspScreen(vm: AppViewModel) {
+fun IspScreen(vm: AppViewModel, onLogout: () -> Unit) {
     val isp by vm.isp.collectAsState()
     val stats by vm.stats.collectAsState()
     val dnsTest by vm.dnsTest.collectAsState()
@@ -86,6 +86,8 @@ fun IspScreen(vm: AppViewModel) {
                 BigButton(if (dnsBusy) "Testing…" else "Run DNS test", enabled = !dnsBusy) { vm.runDnsTest() }
             }
         }
+        androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
+        BigButton("Logout", outlined = true) { onLogout() }
         androidx.compose.foundation.layout.Spacer(Modifier.height(6.dp))
     }
 }

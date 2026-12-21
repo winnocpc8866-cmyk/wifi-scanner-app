@@ -110,6 +110,34 @@ fun NearbyScreen(vm: AppViewModel) {
             }
         }
 
+        // channel graph (overlap view)
+        var gBand by remember { mutableStateOf<Boolean?>(null) }
+        val is24 = gBand ?: ((conn?.band ?: me?.band) != "5 GHz")
+        Panel {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Channel graph", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink, modifier = Modifier.weight(1f))
+                Pill("2.4", is24) { gBand = true }
+                Spacer(Modifier.width(6.dp))
+                Pill("5", !is24) { gBand = false }
+            }
+            Text("Signal strength (dBm) vs Wi-Fi channel — যেগুলোর arc একটার উপর আরেকটা, সেগুলো overlap করছে।", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(vertical = 6.dp))
+            ChannelGraph(nets, is24, me?.bssid)
+            val inBand = nets.filter { it.band == (if (is24) "2.4 GHz" else "5 GHz") }
+            val crowd = inBand.groupBy { it.channel }.maxByOrNull { it.value.size }
+            if (me != null && me.band == (if (is24) "2.4 GHz" else "5 GHz")) {
+                val ov = overlapping(me, nets)
+                Text(
+                    if (ov.isEmpty()) "✓ আপনার Wi-Fi (${me.ssid}, ch ${me.channel}) কোনো পাশের Wi-Fi-এর সাথে overlap করছে না।"
+                    else "⚠ আপনার Wi-Fi (${me.ssid}, ch ${me.channel}) এর সাথে ${ov.size}টি নেটওয়ার্ক overlap করছে: " +
+                        ov.sortedByDescending { it.level }.take(4).joinToString { "${it.ssid.ifEmpty { "hidden" }} (ch ${it.channel}, ${it.level} dBm)" },
+                    fontSize = 12.sp, color = if (ov.isEmpty()) Green else Amber, fontWeight = FontWeight.SemiBold
+                )
+            }
+            if (crowd != null && crowd.value.size > 1) {
+                Text("সবচেয়ে ভিড় channel: ${crowd.key} (${crowd.value.size}টি নেটওয়ার্ক)", fontSize = 12.sp, color = Muted, modifier = Modifier.padding(top = 4.dp))
+            }
+        }
+
         // conflict map
         Panel {
             Row(verticalAlignment = Alignment.CenterVertically) {

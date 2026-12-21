@@ -37,7 +37,9 @@ fun AppRoot(vm: AppViewModel) {
     var webUrl by remember { mutableStateOf("https://fast.com/") }
     var showCache by remember { mutableStateOf(false) }
 
-    var authed by rememberSaveable { mutableStateOf(false) }
+    var authed by rememberSaveable {
+        mutableStateOf(ctx.getSharedPreferences("smartwifi", android.content.Context.MODE_PRIVATE).getBoolean("authed", false))
+    }
     var splashDone by rememberSaveable { mutableStateOf(false) }
     var tick by remember { mutableIntStateOf(0) }
 
@@ -72,9 +74,12 @@ fun AppRoot(vm: AppViewModel) {
         onDispose { owner.lifecycle.removeObserver(ob) }
     }
 
-    if (!authed) {
+    if (!splashDone || !authed) {
         androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = Bg, contentColor = Ink) {
-            if (!splashDone) SplashScreen { splashDone = true } else LoginScreen { authed = true }
+            if (!splashDone) SplashScreen { splashDone = true } else LoginScreen {
+                ctx.getSharedPreferences("smartwifi", android.content.Context.MODE_PRIVATE).edit().putBoolean("authed", true).apply()
+                authed = true
+            }
         }
         return
     }
@@ -143,7 +148,12 @@ fun AppRoot(vm: AppViewModel) {
                     1 -> WifiScreen(vm)
                     2 -> NearbyScreen(vm)
                     3 -> TrackerScreen(vm)
-                    else -> IspScreen(vm)
+                    else -> IspScreen(vm, onLogout = {
+                        ctx.getSharedPreferences("smartwifi", android.content.Context.MODE_PRIVATE).edit().putBoolean("authed", false).apply()
+                        CaptureService.stop(ctx)
+                        tab = 0
+                        authed = false
+                    })
                 }
             }
         }

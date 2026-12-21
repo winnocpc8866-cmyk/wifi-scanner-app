@@ -327,9 +327,9 @@ class CaptureService : VpnService() {
         const val EXTRA_PKG = "pkg"
         private const val MSS = 1360
 
-        fun start(ctx: Context, pkg: String?) {
+        fun start(ctx: Context, pkgs: List<String>) {
             ctx.startService(
-                Intent(ctx, CaptureService::class.java).setAction(ACTION_START).putExtra(EXTRA_PKG, pkg)
+                Intent(ctx, CaptureService::class.java).setAction(ACTION_START).putStringArrayListExtra(EXTRA_PKG, ArrayList(pkgs))
             )
         }
 
@@ -355,7 +355,7 @@ class CaptureService : VpnService() {
             stopCapture()
             stopSelf()
         } else if (intent?.action == ACTION_START) {
-            startCapture(intent.getStringExtra(EXTRA_PKG))
+            startCapture(intent.getStringArrayListExtra(EXTRA_PKG) ?: arrayListOf())
         }
         return START_NOT_STICKY
     }
@@ -370,8 +370,9 @@ class CaptureService : VpnService() {
         super.onDestroy()
     }
 
-    private fun startCapture(pkg: String?) {
+    private fun startCapture(pkgs: List<String>) {
         if (running) return
+        val pkg: String? = pkgs.singleOrNull()
         try {
             CaptureState.connMap.clear()
             CaptureState.ipHost.clear()
@@ -387,7 +388,8 @@ class CaptureService : VpnService() {
                 .addAddress("10.215.173.2", 32)
                 .addRoute("0.0.0.0", 0)
                 .addDnsServer(dns)
-            if (pkg != null) b.addAllowedApplication(pkg) else b.addDisallowedApplication(packageName)
+            if (pkgs.isNotEmpty()) pkgs.forEach { try { b.addAllowedApplication(it) } catch (_: Exception) { } }
+            else b.addDisallowedApplication(packageName)
             val pfd = b.establish()
             if (pfd == null) {
                 CaptureState.error.value = "VPN permission was not granted."
