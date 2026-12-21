@@ -64,7 +64,12 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: (String, 
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) { Heading("AR Analizer", "Live network health") }
+            androidx.compose.foundation.Image(
+                androidx.compose.ui.res.painterResource(R.drawable.ar_logo), "AR ZONE",
+                Modifier.height(44.dp).clip(RoundedCornerShape(12.dp)).background(Color.White).padding(horizontal = 6.dp, vertical = 2.dp),
+                contentScale = androidx.compose.ui.layout.ContentScale.Fit
+            )
+            Box(Modifier.weight(1f).padding(start = 10.dp)) { Heading("AR Analizer", "Live network health") }
             Box(
                 Modifier.size(44.dp).background(Chip, CircleShape).clickable {
                     Palette.set(ctx, if (Palette.dark) 1 else 2)
@@ -98,7 +103,7 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: (String, 
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 val netSent = (net?.sent ?: 0) > 0
                 Node(
-                    "🌐", isp?.name ?: "Internet", isp?.ip ?: "-",
+                    NodeKind.Globe, isp?.name ?: "Internet", isp?.ip ?: "-",
                     if (net?.last != null) "${ms(net.last)} ms" else if (netSent) "offline" else "…",
                     if (netSent) pingColor(net?.last) else Muted,
                     Modifier.weight(1f)
@@ -106,14 +111,14 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: (String, 
                 Text(">", color = Muted, fontSize = 18.sp)
                 val gwSent = (gw?.sent ?: 0) > 0
                 Node(
-                    "📡", "Router", gw?.host?.ifEmpty { "-" } ?: "-",
+                    NodeKind.Router, "Router", gw?.host?.ifEmpty { "-" } ?: "-",
                     if (gw?.last != null) "${ms(gw.last)} ms" else if (gwSent) "no reply" else "…",
                     if (gwSent) pingColor(gw?.last) else Muted,
                     Modifier.weight(1f)
                 )
                 Text(">", color = Muted, fontSize = 18.sp)
                 Node(
-                    "📱", Build.MODEL, c?.ip ?: "-",
+                    NodeKind.Phone, Build.MODEL, c?.ip ?: "-",
                     if (c?.rssi != null) "${c.rssi} dBm" else c?.transport ?: "-",
                     c?.rssi?.let { dbmColor(it) } ?: Muted,
                     Modifier.weight(1f)
@@ -330,11 +335,49 @@ private fun HeroChip(t: String, v: String) {
     }
 }
 
+internal enum class NodeKind { Globe, Router, Phone }
+
 @Composable
-private fun Node(icon: String, title: String, sub: String, ping: String, pingColor: Color, modifier: Modifier) {
+internal fun NodeGlyph(kind: NodeKind, size: androidx.compose.ui.unit.Dp = 30.dp) {
+    val line = Blue
+    val acc = Accent
+    androidx.compose.foundation.Canvas(Modifier.size(size)) {
+        val w = this.size.width
+        val h = this.size.height
+        val st = androidx.compose.ui.graphics.drawscope.Stroke(w * 0.07f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+        when (kind) {
+            NodeKind.Router -> {
+                // antennas
+                drawLine(line, androidx.compose.ui.geometry.Offset(w * 0.28f, h * 0.55f), androidx.compose.ui.geometry.Offset(w * 0.18f, h * 0.12f), w * 0.07f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawLine(line, androidx.compose.ui.geometry.Offset(w * 0.72f, h * 0.55f), androidx.compose.ui.geometry.Offset(w * 0.82f, h * 0.12f), w * 0.07f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                // body
+                drawRoundRect(line, androidx.compose.ui.geometry.Offset(w * 0.06f, h * 0.55f), androidx.compose.ui.geometry.Size(w * 0.88f, h * 0.34f),
+                    androidx.compose.ui.geometry.CornerRadius(w * 0.1f), style = androidx.compose.ui.graphics.drawscope.Fill)
+                // leds
+                for (i in 0..2) drawCircle(if (i == 0) acc else Color.White, w * 0.045f, androidx.compose.ui.geometry.Offset(w * (0.22f + i * 0.14f), h * 0.72f))
+                drawLine(Color.White, androidx.compose.ui.geometry.Offset(w * 0.68f, h * 0.72f), androidx.compose.ui.geometry.Offset(w * 0.82f, h * 0.72f), w * 0.05f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+            }
+            NodeKind.Globe -> {
+                drawCircle(line, w * 0.44f, center, style = st)
+                drawOval(line, androidx.compose.ui.geometry.Offset(w * 0.3f, h * 0.06f), androidx.compose.ui.geometry.Size(w * 0.4f, h * 0.88f), style = st)
+                drawLine(line, androidx.compose.ui.geometry.Offset(w * 0.06f, h * 0.5f), androidx.compose.ui.geometry.Offset(w * 0.94f, h * 0.5f), w * 0.07f)
+                drawCircle(acc, w * 0.07f, androidx.compose.ui.geometry.Offset(w * 0.78f, h * 0.24f))
+            }
+            NodeKind.Phone -> {
+                drawRoundRect(line, androidx.compose.ui.geometry.Offset(w * 0.22f, h * 0.04f), androidx.compose.ui.geometry.Size(w * 0.56f, h * 0.92f),
+                    androidx.compose.ui.geometry.CornerRadius(w * 0.12f), style = st)
+                drawLine(line, androidx.compose.ui.geometry.Offset(w * 0.42f, h * 0.84f), androidx.compose.ui.geometry.Offset(w * 0.58f, h * 0.84f), w * 0.07f, cap = androidx.compose.ui.graphics.StrokeCap.Round)
+                drawCircle(acc, w * 0.07f, androidx.compose.ui.geometry.Offset(w * 0.5f, h * 0.3f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun Node(icon: NodeKind, title: String, sub: String, ping: String, pingColor: Color, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(44.dp).background(Tint, CircleShape), contentAlignment = Alignment.Center) {
-            Text(icon, fontSize = 22.sp)
+        Box(Modifier.size(52.dp).background(Tint, RoundedCornerShape(16.dp)), contentAlignment = Alignment.Center) {
+            NodeGlyph(icon)
         }
         Text(title, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, color = Ink, textAlign = TextAlign.Center)
         Text(sub, fontSize = 10.sp, color = Muted, maxLines = 1)

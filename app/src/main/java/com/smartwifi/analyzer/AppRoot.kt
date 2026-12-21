@@ -16,6 +16,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.material3.Text
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -33,21 +37,89 @@ fun AppRoot(vm: AppViewModel) {
     var webUrl by remember { mutableStateOf("https://fast.com/") }
     var showCache by remember { mutableStateOf(false) }
 
+    var authed by rememberSaveable { mutableStateOf(false) }
+    var splashDone by rememberSaveable { mutableStateOf(false) }
+    var tick by remember { mutableIntStateOf(0) }
+
     val perms = remember {
         buildList {
             add(Manifest.permission.ACCESS_FINE_LOCATION)
             add(Manifest.permission.ACCESS_COARSE_LOCATION)
-            if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.NEARBY_WIFI_DEVICES)
+            if (Build.VERSION.SDK_INT >= 31) {
+                add(Manifest.permission.BLUETOOTH_SCAN)
+                add(Manifest.permission.BLUETOOTH_CONNECT)
+            }
+            if (Build.VERSION.SDK_INT >= 33) {
+                add(Manifest.permission.NEARBY_WIFI_DEVICES)
+                add(Manifest.permission.POST_NOTIFICATIONS)
+            }
         }.toTypedArray()
     }
     val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        tick++
         vm.scan()
         vm.startMonitoring()
     }
+    val btLauncher = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { tick++ }
     LaunchedEffect(Unit) {
-        val ok = ContextCompat.checkSelfPermission(ctx, Manifest.permission.ACCESS_FINE_LOCATION) ==
-            PackageManager.PERMISSION_GRANTED
-        if (!ok) launcher.launch(perms)
+        val missing = perms.filter { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
+        if (missing.isNotEmpty()) launcher.launch(missing.toTypedArray())
+    }
+    val owner = androidx.compose.ui.platform.LocalLifecycleOwner.current
+    DisposableEffect(owner) {
+        val ob = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) tick++ }
+        owner.lifecycle.addObserver(ob)
+        onDispose { owner.lifecycle.removeObserver(ob) }
+    }
+
+    if (!authed) {
+        androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = Bg, contentColor = Ink) {
+            if (!splashDone) SplashScreen { splashDone = true } else LoginScreen { authed = true }
+        }
+        return
+    }
+
+    // GPS / Bluetooth switches
+    val gpsOn = remember(tick) {
+        try { androidx.core.location.LocationManagerCompat.isLocationEnabled(ctx.getSystemService(android.content.Context.LOCATION_SERVICE) as android.location.LocationManager) } catch (e: Exception) { true }
+    }
+    val btOn = remember(tick) {
+        try {
+            val a = (ctx.getSystemService(android.content.Context.BLUETOOTH_SERVICE) as android.bluetooth.BluetoothManager).adapter
+            a == null || a.isEnabled
+        } catch (e: Exception) { true }
+    }
+    val permsMissing = remember(tick) { perms.any { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED } }
+    var dismissedSetup by rememberSaveable { mutableStateOf(false) }
+    if (!dismissedSetup && (!gpsOn || !btOn || permsMissing)) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { dismissedSetup = true },
+            title = { Text("Access চালু করুন") },
+            text = {
+                Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp)) {
+                    Text("সঠিকভাবে Wi-Fi স্ক্যান ও নেটওয়ার্ক টেস্টের জন্য নিচেরগুলো দরকার:")
+                    if (permsMissing) Text("• Location / Bluetooth / Nearby devices permission")
+                    if (!gpsOn) Text("• GPS (Location) বন্ধ আছে")
+                    if (!btOn) Text("• Bluetooth বন্ধ আছে")
+                }
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    when {
+                        permsMissing -> {
+                            val missing = perms.filter { ContextCompat.checkSelfPermission(ctx, it) != PackageManager.PERMISSION_GRANTED }
+                            val canAsk = missing.isNotEmpty()
+                            if (canAsk) launcher.launch(missing.toTypedArray())
+                            ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                                android.net.Uri.parse("package:" + ctx.packageName)).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        }
+                        !gpsOn -> ctx.startActivity(android.content.Intent(android.provider.Settings.ACTION_LOCATION_SOURCE_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK))
+                        !btOn -> btLauncher.launch(android.content.Intent(android.bluetooth.BluetoothAdapter.ACTION_REQUEST_ENABLE))
+                    }
+                }) { Text(if (permsMissing) "Permission" else if (!gpsOn) "GPS চালু করুন" else "Bluetooth চালু করুন") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { dismissedSetup = true }) { Text("পরে") } }
+        )
     }
 
     BackHandler(enabled = showReport || showFast || showCache) {

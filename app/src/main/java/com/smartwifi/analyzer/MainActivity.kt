@@ -37,7 +37,7 @@ class MainActivity : ComponentActivity() {
             SideEffect {
                 val w = window
                 w.statusBarColor = Bg.toArgb()
-                w.navigationBarColor = Bg.toArgb()
+                w.navigationBarColor = CardBg.toArgb()
                 val c = WindowCompat.getInsetsController(w, view)
                 c.isAppearanceLightStatusBars = !dark
                 c.isAppearanceLightNavigationBars = !dark

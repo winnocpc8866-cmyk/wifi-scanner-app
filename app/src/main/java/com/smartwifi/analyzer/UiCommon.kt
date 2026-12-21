@@ -66,18 +66,19 @@ internal object Palette {
     }
 }
 
-internal val Bg: Color get() = if (Palette.dark) Color(0xFF0B0F17) else Color(0xFFF4F6FB)
-internal val CardBg: Color get() = if (Palette.dark) Color(0xFF151B26) else Color(0xFFFFFFFF)
-internal val Chip: Color get() = if (Palette.dark) Color(0xFF1E2735) else Color(0xFFEAEFF7)
-internal val Blue: Color get() = if (Palette.dark) Color(0xFF6C8CFF) else Color(0xFF4F7CFF)
-internal val Violet: Color get() = if (Palette.dark) Color(0xFF9B82FF) else Color(0xFF7C5CFF)
-internal val Ink: Color get() = if (Palette.dark) Color(0xFFE8EDF5) else Color(0xFF0F172A)
+internal val Bg: Color get() = if (Palette.dark) Color(0xFF070B14) else Color(0xFFF1F5FD)
+internal val CardBg: Color get() = if (Palette.dark) Color(0xFF0F1624) else Color(0xFFFFFFFF)
+internal val Chip: Color get() = if (Palette.dark) Color(0xFF18223A) else Color(0xFFE6EDFB)
+internal val Blue: Color get() = if (Palette.dark) Color(0xFF4C8DFF) else Color(0xFF1E6BFF)
+internal val Violet: Color get() = if (Palette.dark) Color(0xFF3DD5F3) else Color(0xFF00B4D8)
+internal val Ink: Color get() = if (Palette.dark) Color(0xFFE8EDF5) else Color(0xFF0A1330)
 internal val Muted: Color get() = if (Palette.dark) Color(0xFF93A0B4) else Color(0xFF64748B)
 internal val Green: Color get() = if (Palette.dark) Color(0xFF3DD68C) else Color(0xFF16A265)
 internal val Amber: Color get() = if (Palette.dark) Color(0xFFFFB84D) else Color(0xFFE59A00)
 internal val Red: Color get() = if (Palette.dark) Color(0xFFFF6B6B) else Color(0xFFD63B3B)
 internal val Line: Color get() = if (Palette.dark) Color(0xFF243044) else Color(0xFFE2E8F0)
-internal val Tint: Color get() = if (Palette.dark) Color(0xFF1B2540) else Color(0xFFEAF0FF)
+internal val Accent: Color get() = if (Palette.dark) Color(0xFFFF9340) else Color(0xFFFF7A1A)
+internal val Tint: Color get() = if (Palette.dark) Color(0xFF16284D) else Color(0xFFE3EDFF)
 internal val Grad: Brush get() = Brush.horizontalGradient(listOf(Blue, Violet))
 
 internal fun qColor(q: Int) = when {
@@ -139,10 +140,10 @@ internal object Icons2 {
 internal fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(22.dp),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = CardBg),
         border = BorderStroke(1.dp, Line),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (Palette.dark) 0.dp else 2.dp)
+        elevation = CardDefaults.cardElevation(defaultElevation = 0.dp)
     ) {
         Column(Modifier.padding(16.dp), content = content)
     }
@@ -173,7 +174,7 @@ internal fun BigButton(text: String, enabled: Boolean = true, outlined: Boolean 
 @Composable
 internal fun Heading(text: String, sub: String? = null) {
     Column(Modifier.padding(top = 8.dp, bottom = 2.dp)) {
-        Text(text, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
+        Text(text, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
         if (sub != null) Text(sub, fontSize = 13.sp, color = Muted)
     }
 }
@@ -231,28 +232,22 @@ private val navItems = listOf("Home", "Wi-Fi", "NearBy", "Tracker", "ISP")
 @Composable
 internal fun FloatingNav(sel: Int, onSel: (Int) -> Unit, modifier: Modifier = Modifier) {
     val icons = listOf(Icons2.home, Icons2.wifi, Icons2.nearby, Icons2.tracker, Icons2.pin)
-    Card(
-        modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth(),
-        shape = RoundedCornerShape(32.dp),
-        colors = CardDefaults.cardColors(containerColor = CardBg),
-        border = BorderStroke(1.dp, Line),
-        elevation = CardDefaults.cardElevation(defaultElevation = if (Palette.dark) 0.dp else 12.dp)
+    Row(
+        modifier.fillMaxWidth().background(CardBg).padding(horizontal = 8.dp, vertical = 10.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceEvenly
     ) {
-        Row(Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
-            navItems.forEachIndexed { i, label ->
-                val on = sel == i
-                val c = if (on) Blue else Muted
-                Column(
-                    Modifier.weight(1f).clickable { onSel(i) }.padding(vertical = 2.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    Box(
-                        Modifier.clip(RoundedCornerShape(16.dp))
-                            .background(if (on) Tint else Color.Transparent)
-                            .padding(horizontal = 16.dp, vertical = 4.dp)
-                    ) { Icon(icons[i], label, tint = c, modifier = Modifier.size(22.dp)) }
-                    Text(label, fontSize = 10.sp, color = c, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
-                }
+        navItems.forEachIndexed { i, label ->
+            val on = sel == i
+            Row(
+                Modifier.clip(RoundedCornerShape(22.dp))
+                    .background(if (on) Grad else Brush.horizontalGradient(listOf(Color.Transparent, Color.Transparent)))
+                    .clickable { onSel(i) }
+                    .padding(horizontal = if (on) 14.dp else 10.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(icons[i], label, tint = if (on) Color.White else Muted, modifier = Modifier.size(22.dp))
+                if (on) Text("  $label", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
         }
     }
