@@ -61,29 +61,48 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
             )
             usedFallback = false
             lastErr = ""
-            var url = withContext(Dispatchers.IO) { if (p == "youtube") youtubeUrl() else facebookUrl() }
-            if (url == null && p == "youtube") {
-                // fallback: Google edge/GGC-served file (same cache nodes ISPs host for YouTube)
-                url = "https://dl.google.com/android/repository/platform-tools-latest-linux.zip"
+            val googleAs = setOf("AS15169", "AS36040", "AS43515", "AS19527")
+            val cands = withContext(Dispatchers.IO) {
+                if (p == "youtube") youtubeUrls() else listOfNotNull(facebookUrl())
+            }.toMutableList()
+            var pickedNote = ""
+            if (cands.isEmpty() && p == "youtube") {
+                cands.add("https://dl.google.com/android/repository/platform-tools-latest-linux.zip")
                 usedFallback = true
             }
-            if (url == null) {
+            if (cands.isEmpty()) {
                 state.value = state.value.copy(
-                    running = false, failed = true, status = "Failed to extract stream!" + if (lastErr.isNotEmpty()) " ($lastErr)" else "", dst = "Error", isp = "Error"
+                    running = false, failed = true,
+                    status = "Failed to extract stream!" + if (lastErr.isNotEmpty()) " ($lastErr)" else "", dst = "Error", isp = "Error"
                 )
                 return@launch
             }
-            val su: String = url
-            val host = try { URL(su).host } catch (e: Exception) { "" }
-            val ip = withContext(Dispatchers.IO) {
-                try { InetAddress.getByName(host).hostAddress ?: "Unknown IP" } catch (e: Exception) { "Unknown IP" }
+            // resolve every candidate and prefer a cache node whose AS is NOT Google's own (i.e. a GGC inside the ISP)
+            var su = cands[0]; var host = ""; var ip = "Unknown IP"; var info: IspInfo? = null
+            var tried = 0
+            for (u in cands) {
+                val h = try { URL(u).host } catch (e: Exception) { "" }
+                val i = withContext(Dispatchers.IO) {
+                    try { InetAddress.getByName(h).hostAddress ?: "Unknown IP" } catch (e: Exception) { "Unknown IP" }
+                }
+                val inf = if (i == "Unknown IP") null else Net.ispInfo(i)
+                tried++
+                if (tried == 1 || (inf != null && inf.asn !in googleAs && (info == null || info!!.asn in googleAs))) {
+                    su = u; host = h; ip = i; info = inf
+                }
+                state.value = state.value.copy(dst = ip, host = host)
+                if (inf != null && inf.asn !in googleAs) break
             }
-            state.value = state.value.copy(dst = ip, host = host)
-            val info = if (ip == "Unknown IP") null else Net.ispInfo(ip)
             val ispTxt = if (info == null) "ISP Lookup Failed" else
-                (if (info.asn != "-") "${info.asn} (${info.name})" else info.name)
-            state.value = state.value.copy(isp = ispTxt,
-                status = "Testing $pn Cache Speed..." + if (usedFallback) " (fallback CDN file)" else "")
+                (if (info!!.asn != "-") "${info!!.asn} (${info!!.name})" else info!!.name)
+            if (p == "youtube" && info != null) {
+                pickedNote = if (info!!.asn in googleAs) " | ⚠ Google AS — ISP GGC node পাওয়া যায়নি" else " | ✓ ISP/GGC cache node"
+            }
+            state.value = state.value.copy(
+                dst = ip, host = host, isp = ispTxt,
+                status = "Testing $pn Cache Speed..." + (if (usedFallback) " (fallback — NOT GGC)" else "") + pickedNote
+            )
+            cacheNote = pickedNote
 
             val ua = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
             val t0 = System.nanoTime()
@@ -131,7 +150,7 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
             state.value = state.value.copy(
                 running = false, done = total > 0, failed = total == 0L, speed = mbps, peak = maxOf(peak, mbps),
                 downloadedMb = total / (1024.0 * 1024.0), elapsed = el,
-                status = if (total > 0) "Speed Test Completed!" + (if (usedFallback) " (fallback CDN file)" else "") else "No data received",
+                status = if (total > 0) "Speed Test Completed!" + (if (usedFallback) " (fallback — NOT GGC)" else "") + cacheNote else "No data received",
                 time = SimpleDateFormat("d MMM yyyy, h:mm:ss a", Locale.US).format(Date())
             )
         }
@@ -140,7 +159,9 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
     // ---- stream URL extraction (best effort; sites change often) ----
     private class Cl(val name: String, val ver: String, val ua: String, val id: Int, val extra: JSONObject)
 
-    private fun youtubeUrl(): String? {
+    private fun youtubeUrls(): List<String> {
+        val cands = ArrayList<String>()
+        var gotFor = ""
         val clients = listOf(
             Cl("ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", 28,
                 JSONObject().put("deviceMake", "Oculus").put("deviceModel", "Quest 3").put("osName", "Android").put("osVersion", "12L").put("androidSdkVersion", 32)),
@@ -152,6 +173,7 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
         )
         val videos = listOf("LXb3EKWsInQ", "jNQXAC9IVRw", "aqz-KE-bpKQ")
         for (cl in clients) for (vid in videos) {
+            if (gotFor == cl.name) continue
             var c: HttpURLConnection? = null
             try {
                 val client = JSONObject().put("clientName", cl.name).put("clientVersion", cl.ver).put("hl", "en").put("gl", "US")
@@ -191,13 +213,12 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
                     }
                     if (best != null) break
                 }
-                if (best != null) return best
-                lastErr = "YT ${cl.name}: no direct url"
+                if (best != null) { cands.add(best); gotFor = cl.name } else lastErr = "YT ${cl.name}: no direct url"
             } catch (e: Exception) {
                 lastErr = "YT ${cl.name}: ${e.javaClass.simpleName}"
             } finally { c?.disconnect() }
         }
-        return null
+        return cands
     }
 
     @Volatile var lastErr: String = ""
@@ -247,6 +268,7 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
     }
 
     @Volatile var usedFallback = false
+    @Volatile var cacheNote = ""
 
     fun text(s: CacheState): String = buildString {
         appendLine("AR Analizer - ISP Cache Speed Test")
