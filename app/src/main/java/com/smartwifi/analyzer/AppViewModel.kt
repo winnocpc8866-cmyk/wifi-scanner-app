@@ -23,6 +23,7 @@ import java.util.Locale
 class AppViewModel(private val app: Application) : AndroidViewModel(app) {
 
     // ---- wifi scan
+    val cacheRunner = CacheRunner(viewModelScope, app)
     val scanning = MutableStateFlow(false)
     val networks = MutableStateFlow<List<WifiNet>>(emptyList())
     val conn = MutableStateFlow<ConnInfo?>(null)

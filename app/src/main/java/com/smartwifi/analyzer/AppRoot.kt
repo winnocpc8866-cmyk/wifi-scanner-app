@@ -29,6 +29,7 @@ fun AppRoot(vm: AppViewModel) {
     var tab by remember { mutableIntStateOf(0) }
     var showReport by remember { mutableStateOf(false) }
     var showFast by remember { mutableStateOf(false) }
+    var showCache by remember { mutableStateOf(false) }
 
     val perms = remember {
         buildList {
@@ -47,20 +48,24 @@ fun AppRoot(vm: AppViewModel) {
         if (!ok) launcher.launch(perms)
     }
 
-    BackHandler(enabled = showReport || showFast) {
+    BackHandler(enabled = showReport || showFast || showCache) {
+        showCache = false
         showReport = false
         showFast = false
     }
 
+    androidx.compose.material3.Surface(Modifier.fillMaxSize(), color = Bg, contentColor = Ink) {
     Box(Modifier.fillMaxSize().background(Bg)) {
         Box(Modifier.fillMaxSize().padding(bottom = 84.dp)) {
-            if (showFast) {
+            if (showCache) {
+                CacheScreen(vm, onBack = { showCache = false })
+            } else if (showFast) {
                 FastScreen(vm, onBack = { showFast = false })
             } else if (showReport) {
                 ReportScreen(vm, onBack = { showReport = false })
             } else {
                 when (tab) {
-                    0 -> HomeScreen(vm, onOpenReport = { showReport = true }, onOpenFast = { showFast = true })
+                    0 -> HomeScreen(vm, onOpenReport = { showReport = true }, onOpenFast = { showFast = true }, onOpenCache = { showCache = true })
                     1 -> WifiScreen(vm)
                     2 -> NearbyScreen(vm)
                     3 -> TrackerScreen(vm)
@@ -70,8 +75,9 @@ fun AppRoot(vm: AppViewModel) {
         }
         FloatingNav(
             sel = tab,
-            onSel = { tab = it; showReport = false; showFast = false },
+            onSel = { tab = it; showReport = false; showFast = false; showCache = false },
             modifier = Modifier.align(Alignment.BottomCenter)
         )
+    }
     }
 }

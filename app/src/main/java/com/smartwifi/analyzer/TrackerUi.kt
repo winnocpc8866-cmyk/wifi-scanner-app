@@ -133,7 +133,7 @@ private fun AppIcon(icon: ImageBitmap?, name: String, size: Int = 32) {
         Image(icon, null, Modifier.size(size.dp).clip(RoundedCornerShape((size / 4).dp)))
     } else {
         Box(
-            Modifier.size(size.dp).clip(RoundedCornerShape((size / 4).dp)).background(Color(0xFFE3E8F1)),
+            Modifier.size(size.dp).clip(RoundedCornerShape((size / 4).dp)).background(Chip),
             contentAlignment = Alignment.Center
         ) { Text(name.take(1).uppercase(), fontSize = (size / 2).sp, color = Muted, fontWeight = FontWeight.Bold) }
     }
@@ -182,7 +182,7 @@ private fun AppsTab() {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Box(Modifier.weight(1f)) {
                     Row(
-                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Color(0xFFF0F3F9))
+                        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(Chip)
                             .clickable(enabled = !running) { open = true }.padding(horizontal = 16.dp, vertical = 16.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {

@@ -2,6 +2,8 @@ package com.smartwifi.analyzer
 
 import android.os.Build
 import androidx.compose.foundation.background
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -36,7 +38,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
 @Composable
-fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: () -> Unit) {
+fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: () -> Unit, onOpenCache: () -> Unit) {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
     val conn by vm.conn.collectAsState()
     val nets by vm.networks.collectAsState()
     val stats by vm.stats.collectAsState()
@@ -60,7 +63,35 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: () -> Uni
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Heading("AR Analizer", "Live network health")
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+            Box(Modifier.weight(1f)) { Heading("AR Analizer", "Live network health") }
+            Box(
+                Modifier.size(44.dp).background(Chip, CircleShape).clickable {
+                    Palette.set(ctx, if (Palette.dark) 1 else 2)
+                },
+                contentAlignment = Alignment.Center
+            ) { Text(if (Palette.dark) "☀" else "☾", fontSize = 20.sp, color = Ink) }
+        }
+
+        // hero
+        Box(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(26.dp)).background(Grad).padding(20.dp)
+        ) {
+            Column {
+                Text(c?.ssid?.trim('"') ?: (c?.transport ?: "Not connected"), color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, maxLines = 1)
+                Text(
+                    listOfNotNull(c?.band, c?.channel?.let { "ch $it" }, c?.linkSpeed?.let { "$it Mbps" }).joinToString("  ·  ").ifEmpty { "—" },
+                    color = Color.White.copy(alpha = 0.85f), fontSize = 13.sp
+                )
+                Spacer(Modifier.height(14.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    HeroChip("Signal", c?.rssi?.let { "$it dBm" } ?: "-")
+                    HeroChip("Router", if (gw?.last != null) "${ms(gw.last)} ms" else "-")
+                    HeroChip("Internet", if (net?.last != null) "${ms(net.last)} ms" else "-")
+                    HeroChip("DNS", if (dns != null) "${ms(dns)} ms" else "-")
+                }
+            }
+        }
 
         // topology
         Panel {
@@ -94,6 +125,7 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: () -> Uni
             vm.generateReport()
             onOpenReport()
         }
+        BigButton("ISP cache speed test (YouTube / Facebook)", outlined = true) { onOpenCache() }
         if (report != null) {
             Text(
                 "View saved report",
@@ -207,6 +239,15 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: () -> Uni
                 Gauge(p?.third ?: 0, if ((p?.third ?: 0) < 20) Red else if ((p?.third ?: 0) < 40) Amber else Green, "Battery")
             }
         }
+
+        Panel {
+            Text("Appearance", fontWeight = FontWeight.Bold, fontSize = 18.sp, color = Ink)
+            Row(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Pill("System", Palette.mode == 0) { Palette.set(ctx, 0) }
+                Pill("Light", Palette.mode == 1) { Palette.set(ctx, 1) }
+                Pill("Dark", Palette.mode == 2) { Palette.set(ctx, 2) }
+            }
+        }
         Spacer(Modifier.height(6.dp))
     }
 
@@ -256,9 +297,19 @@ private fun PingRow(s: PingStat, editing: Boolean, expanded: Boolean, onClick: (
 }
 
 @Composable
+private fun HeroChip(t: String, v: String) {
+    Column(
+        Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = 0.18f)).padding(horizontal = 10.dp, vertical = 6.dp)
+    ) {
+        Text(t, color = Color.White.copy(alpha = 0.8f), fontSize = 10.sp)
+        Text(v, color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+    }
+}
+
+@Composable
 private fun Node(icon: String, title: String, sub: String, ping: String, pingColor: Color, modifier: Modifier) {
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
-        Box(Modifier.size(44.dp).background(Color(0xFFEAF0FF), CircleShape), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(44.dp).background(Tint, CircleShape), contentAlignment = Alignment.Center) {
             Text(icon, fontSize = 22.sp)
         }
         Text(title, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, color = Ink, textAlign = TextAlign.Center)

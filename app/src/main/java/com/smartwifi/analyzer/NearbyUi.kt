@@ -94,7 +94,7 @@ fun NearbyScreen(vm: AppViewModel) {
             Panel {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
-                        Modifier.size(44.dp).background(Color(0xFFEAF0FF), RoundedCornerShape(12.dp)),
+                        Modifier.size(44.dp).background(Tint, RoundedCornerShape(12.dp)),
                         contentAlignment = Alignment.Center
                     ) { Text("📡", fontSize = 22.sp) }
                     Spacer(Modifier.width(12.dp))
@@ -183,7 +183,7 @@ private fun SsidRow(n: WifiNet, all: List<WifiNet>, open: Boolean, onClick: () -
     val col = dbmColor(n.level)
     Column(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 11.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Dot(if (conflicts.isEmpty()) Color(0xFFBFC7D5) else Amber, 9)
+            Dot(if (conflicts.isEmpty()) Muted else Amber, 9)
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(n.ssid, fontWeight = FontWeight.SemiBold, fontSize = 15.sp, color = Ink, maxLines = 1)
@@ -260,7 +260,7 @@ private fun ChannelHealth(nets: List<WifiNet>, band: String, connFreq: Int?) {
         ) {
             cols.forEach { (f, ch, cnt) ->
                 val color = when {
-                    cnt == 0 -> Color(0xFFDDE3EE)
+                    cnt == 0 -> Line
                     cnt >= 4 -> Red
                     cnt >= 2 -> Amber
                     else -> Green

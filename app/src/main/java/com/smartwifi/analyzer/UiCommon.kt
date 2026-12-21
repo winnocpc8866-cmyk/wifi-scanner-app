@@ -27,6 +27,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -40,15 +41,44 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import java.util.Locale
+import android.content.Context
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.Brush
 
-internal val Bg = Color(0xFFF1F4F9)
-internal val Blue = Color(0xFF2F6BFF)
-internal val Ink = Color(0xFF1B2433)
-internal val Muted = Color(0xFF7A8699)
-internal val Green = Color(0xFF1E9E5A)
-internal val Amber = Color(0xFFE59A00)
-internal val Red = Color(0xFFD63B3B)
-internal val Line = Color(0xFFE6EAF2)
+internal object Palette {
+    var mode by mutableIntStateOf(0) // 0 system, 1 light, 2 dark
+    var sysDark by mutableStateOf(false)
+    val dark: Boolean get() = if (mode == 0) sysDark else mode == 2
+
+    fun load(ctx: Context) {
+        mode = ctx.getSharedPreferences("smartwifi", Context.MODE_PRIVATE).getInt("theme", 0)
+    }
+
+    fun set(ctx: Context, m: Int) {
+        mode = m
+        ctx.getSharedPreferences("smartwifi", Context.MODE_PRIVATE).edit().putInt("theme", m).apply()
+    }
+}
+
+internal val Bg: Color get() = if (Palette.dark) Color(0xFF0B0F17) else Color(0xFFF4F6FB)
+internal val CardBg: Color get() = if (Palette.dark) Color(0xFF151B26) else Color(0xFFFFFFFF)
+internal val Chip: Color get() = if (Palette.dark) Color(0xFF1E2735) else Color(0xFFEAEFF7)
+internal val Blue: Color get() = if (Palette.dark) Color(0xFF6C8CFF) else Color(0xFF4F7CFF)
+internal val Violet: Color get() = if (Palette.dark) Color(0xFF9B82FF) else Color(0xFF7C5CFF)
+internal val Ink: Color get() = if (Palette.dark) Color(0xFFE8EDF5) else Color(0xFF0F172A)
+internal val Muted: Color get() = if (Palette.dark) Color(0xFF93A0B4) else Color(0xFF64748B)
+internal val Green: Color get() = if (Palette.dark) Color(0xFF3DD68C) else Color(0xFF16A265)
+internal val Amber: Color get() = if (Palette.dark) Color(0xFFFFB84D) else Color(0xFFE59A00)
+internal val Red: Color get() = if (Palette.dark) Color(0xFFFF6B6B) else Color(0xFFD63B3B)
+internal val Line: Color get() = if (Palette.dark) Color(0xFF243044) else Color(0xFFE2E8F0)
+internal val Tint: Color get() = if (Palette.dark) Color(0xFF1B2540) else Color(0xFFEAF0FF)
+internal val Grad: Brush get() = Brush.horizontalGradient(listOf(Blue, Violet))
 
 internal fun qColor(q: Int) = when {
     q >= 60 -> Green
@@ -109,33 +139,41 @@ internal object Icons2 {
 internal fun Panel(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
     Card(
         modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(18.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 1.dp)
+        shape = RoundedCornerShape(22.dp),
+        colors = CardDefaults.cardColors(containerColor = CardBg),
+        border = BorderStroke(1.dp, Line),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (Palette.dark) 0.dp else 2.dp)
     ) {
-        Column(Modifier.padding(14.dp), content = content)
+        Column(Modifier.padding(16.dp), content = content)
     }
 }
 
 @Composable
 internal fun BigButton(text: String, enabled: Boolean = true, outlined: Boolean = false, onClick: () -> Unit) {
-    val m = Modifier.fillMaxWidth().height(52.dp)
+    val shape = RoundedCornerShape(16.dp)
+    val m = Modifier.fillMaxWidth().height(54.dp)
     if (outlined) {
-        OutlinedButton(onClick, m, enabled = enabled, shape = RoundedCornerShape(14.dp)) {
-            Text(text, fontWeight = FontWeight.SemiBold)
-        }
+        OutlinedButton(
+            onClick, m, enabled = enabled, shape = shape,
+            border = BorderStroke(1.dp, Line),
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Ink)
+        ) { Text(text, fontWeight = FontWeight.SemiBold) }
     } else {
-        Button(
-            onClick, m, enabled = enabled, shape = RoundedCornerShape(14.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = Blue)
-        ) { Text(text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp) }
+        Box(
+            m.clip(shape)
+                .background(if (enabled) Grad else Brush.horizontalGradient(listOf(Chip, Chip)))
+                .clickable(enabled = enabled, onClick = onClick),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(text, fontWeight = FontWeight.Bold, fontSize = 16.sp, color = if (enabled) Color.White else Muted)
+        }
     }
 }
 
 @Composable
 internal fun Heading(text: String, sub: String? = null) {
     Column(Modifier.padding(top = 8.dp, bottom = 2.dp)) {
-        Text(text, fontSize = 26.sp, fontWeight = FontWeight.Bold, color = Ink)
+        Text(text, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = Ink)
         if (sub != null) Text(sub, fontSize = 13.sp, color = Muted)
     }
 }
@@ -144,7 +182,7 @@ internal fun Heading(text: String, sub: String? = null) {
 internal fun Pill(text: String, selected: Boolean, onClick: () -> Unit) {
     Box(
         Modifier
-            .background(if (selected) Blue else Color(0xFFE3E8F1), RoundedCornerShape(20.dp))
+            .background(if (selected) Blue else Chip, RoundedCornerShape(22.dp))
             .clickable(onClick = onClick)
             .padding(horizontal = 14.dp, vertical = 7.dp)
     ) {
@@ -178,7 +216,7 @@ internal fun EmptyState(title: String, text: String) {
         Modifier.fillMaxWidth().padding(top = 60.dp, start = 24.dp, end = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
-        Box(Modifier.size(64.dp).background(Color(0xFFE6EAF2), RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(64.dp).background(Chip, RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
             Icon(Icons2.nearby, null, tint = Muted, modifier = Modifier.size(28.dp))
         }
         Spacer(Modifier.height(14.dp))
@@ -195,19 +233,25 @@ internal fun FloatingNav(sel: Int, onSel: (Int) -> Unit, modifier: Modifier = Mo
     val icons = listOf(Icons2.home, Icons2.wifi, Icons2.nearby, Icons2.tracker, Icons2.pin)
     Card(
         modifier.padding(horizontal = 16.dp, vertical = 10.dp).fillMaxWidth(),
-        shape = RoundedCornerShape(30.dp),
-        colors = CardDefaults.cardColors(containerColor = Color.White),
-        elevation = CardDefaults.cardElevation(defaultElevation = 10.dp)
+        shape = RoundedCornerShape(32.dp),
+        colors = CardDefaults.cardColors(containerColor = CardBg),
+        border = BorderStroke(1.dp, Line),
+        elevation = CardDefaults.cardElevation(defaultElevation = if (Palette.dark) 0.dp else 12.dp)
     ) {
         Row(Modifier.padding(horizontal = 6.dp, vertical = 8.dp)) {
             navItems.forEachIndexed { i, label ->
-                val c = if (sel == i) Blue else Muted
+                val on = sel == i
+                val c = if (on) Blue else Muted
                 Column(
-                    Modifier.weight(1f).clickable { onSel(i) }.padding(vertical = 4.dp),
+                    Modifier.weight(1f).clickable { onSel(i) }.padding(vertical = 2.dp),
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
-                    Icon(icons[i], label, tint = c, modifier = Modifier.size(24.dp))
-                    Text(label, fontSize = 10.sp, color = c, fontWeight = if (sel == i) FontWeight.Bold else FontWeight.Normal)
+                    Box(
+                        Modifier.clip(RoundedCornerShape(16.dp))
+                            .background(if (on) Tint else Color.Transparent)
+                            .padding(horizontal = 16.dp, vertical = 4.dp)
+                    ) { Icon(icons[i], label, tint = c, modifier = Modifier.size(22.dp)) }
+                    Text(label, fontSize = 10.sp, color = c, fontWeight = if (on) FontWeight.Bold else FontWeight.Medium)
                 }
             }
         }
@@ -218,6 +262,7 @@ internal fun FloatingNav(sel: Int, onSel: (Int) -> Unit, modifier: Modifier = Mo
 
 @Composable
 internal fun Gauge(pct: Int, color: Color, label: String, modifier: Modifier = Modifier, diameter: Int = 68, fontSp: Int = 15) {
+    val anim by animateFloatAsState(pct.coerceIn(0, 100) / 100f, tween(700), label = "g")
     Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(diameter.dp), contentAlignment = Alignment.Center) {
             Canvas(Modifier.fillMaxSize()) {
@@ -225,7 +270,7 @@ internal fun Gauge(pct: Int, color: Color, label: String, modifier: Modifier = M
                 val inset = sw / 2
                 val arc = Size(size.width - sw, size.height - sw)
                 drawArc(Line, -90f, 360f, false, Offset(inset, inset), arc, style = Stroke(sw))
-                drawArc(color, -90f, 360f * pct / 100f, false, Offset(inset, inset), arc, style = Stroke(sw, cap = StrokeCap.Round))
+                drawArc(color, -90f, 360f * anim, false, Offset(inset, inset), arc, style = Stroke(sw, cap = StrokeCap.Round))
             }
             Text("$pct%", fontWeight = FontWeight.Bold, fontSize = fontSp.sp, color = Ink)
         }
