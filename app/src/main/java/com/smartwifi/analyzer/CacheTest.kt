@@ -17,6 +17,8 @@ import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import com.chaquo.python.Python
+import com.chaquo.python.android.AndroidPlatform
 
 data class CacheState(
     val running: Boolean = false,
@@ -63,7 +65,16 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
             lastErr = ""
             val googleAs = setOf("AS15169", "AS36040", "AS43515", "AS19527")
             val cands = withContext(Dispatchers.IO) {
-                if (p == "youtube") youtubeUrls() else listOfNotNull(facebookUrl())
+                val list = ArrayList<String>()
+                // 1) exactly like CashSpeedTest.py: yt-dlp (embedded Python)
+                try {
+                    if (!Python.isStarted()) Python.start(AndroidPlatform(ctx))
+                    val r = Python.getInstance().getModule("cache_extract").callAttr("get_stream_url", p).toString()
+                    if (r.startsWith("http")) list.add(r) else if (r.startsWith("ERR:")) lastErr = "yt-dlp: " + r.removePrefix("ERR:").take(120)
+                } catch (e: Throwable) { lastErr = "yt-dlp: ${e.javaClass.simpleName}: ${e.message?.take(100)}" }
+                // 2) built-in fallbacks
+                try { if (p == "youtube") list.addAll(youtubeUrls()) else if (list.isEmpty()) facebookUrl()?.let { list.add(it) } } catch (e: Exception) { }
+                list
             }.toMutableList()
             var pickedNote = ""
             if (cands.isEmpty() && p == "youtube") {
@@ -104,7 +115,7 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
             )
             cacheNote = pickedNote
 
-            val ua = "Mozilla/5.0 (Linux; Android 13) AppleWebKit/537.36 Chrome/120 Mobile Safari/537.36"
+            val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
             val t0 = System.nanoTime()
             var total = 0L
             var peak = 0.0
