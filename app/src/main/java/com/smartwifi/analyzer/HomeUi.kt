@@ -130,7 +130,7 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: (String, 
             vm.generateReport()
             onOpenReport()
         }
-        BigButton("ISP cache speed test (YouTube / Facebook)", outlined = true) { onOpenCache() }
+        BigButton("Facebook cache speed test", outlined = true) { onOpenCache() }
         if (report != null) {
             Text(
                 "View saved report",
@@ -200,6 +200,7 @@ fun HomeScreen(vm: AppViewModel, onOpenReport: () -> Unit, onOpenFast: (String, 
                 SiteTile("Fast.com", Color(0xFFE5202E)) { onOpenFast("Fast.com", "https://fast.com/") }
                 SiteTile("Speedtest", Color(0xFF141526)) { onOpenFast("Speedtest.net", "https://www.speedtest.net/") }
                 SiteTile("GFiber", Color(0xFF16A265)) { onOpenFast("GFiber speed test", "https://gfiber.com/speedtest") }
+                FacebookTile { onOpenCache() }
             }
             fast?.let { f ->
                 if (f.done) {
@@ -308,6 +309,17 @@ private fun PingRow(s: PingStat, editing: Boolean, expanded: Boolean, onClick: (
 }
 
 @Composable
+@Composable
+private fun FacebookTile(onClick: () -> Unit) {
+    Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.size(64.dp).background(Color(0xFF1877F2), RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
+            Text("f", fontSize = 40.sp, fontWeight = FontWeight.Bold, color = Color.White)
+        }
+        Spacer(Modifier.height(6.dp))
+        Text("Facebook", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = Ink)
+    }
+}
+
 private fun SiteTile(label: String, color: Color, onClick: () -> Unit) {
     Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(64.dp).background(color, RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {

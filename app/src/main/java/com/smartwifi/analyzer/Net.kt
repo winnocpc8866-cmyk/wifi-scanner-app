@@ -168,12 +168,12 @@ object Net {
         }
     }
 
-    /** Download speed in Mbps (runs up to 8 seconds). */
+    /** Download speed in Mbps (runs up to 8 seconds). Downloads from Google's own network (dl.google.com, AS15169). */
     suspend fun speedDown(onProgress: (Double) -> Unit): Double? = withContext(Dispatchers.IO) {
         var c: HttpURLConnection? = null
         var result: Double? = null
         try {
-            c = URL("https://speed.cloudflare.com/__down?bytes=40000000").openConnection() as HttpURLConnection
+            c = URL("https://dl.google.com/go/go1.22.0.linux-amd64.tar.gz").openConnection() as HttpURLConnection
             c.connectTimeout = 5000
             c.readTimeout = 8000
             val ins = c.inputStream

@@ -36,11 +36,6 @@ fun CacheScreen(vm: AppViewModel, onBack: () -> Unit) {
     val ctx = LocalContext.current
     var dur by remember { mutableIntStateOf(30) }
     var saved by remember { mutableStateOf<String?>(null) }
-    var loginOpen by remember { mutableStateOf(false) }
-    if (loginOpen) {
-        YtLoginScreen { loginOpen = false }
-        return
-    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
@@ -48,12 +43,11 @@ fun CacheScreen(vm: AppViewModel, onBack: () -> Unit) {
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("←", fontSize = 26.sp, color = Ink, modifier = Modifier.clickable { onBack() }.padding(end = 12.dp))
-            Heading("ISP cache speed test", "YouTube & Facebook CDN analyzer")
+            Heading("Facebook cache speed test", "Facebook CDN analyzer")
         }
 
         Panel {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Pill("YouTube", st.platform == "youtube") { vm.cacheRunner.setPlatform("youtube") }
                 Pill("Facebook", st.platform == "facebook") { vm.cacheRunner.setPlatform("facebook") }
             }
             Spacer(Modifier.height(10.dp))
@@ -98,14 +92,11 @@ fun CacheScreen(vm: AppViewModel, onBack: () -> Unit) {
         )
         if (st.failed) {
             Text(
-                "Stream লিংক বের করা যায়নি (YouTube/Facebook প্রায়ই নিয়ম বদলায়)। অন্য প্ল্যাটফর্ম বা পরে আবার চেষ্টা করুন।",
+                "Stream লিংক বের করা যায়নি (Facebook প্রায়ই নিয়ম বদলায়)। অন্য প্ল্যাটফর্ম বা পরে আবার চেষ্টা করুন।",
                 fontSize = 11.sp, color = Muted
             )
         }
 
-        if (!st.running && st.platform == "youtube") {
-            BigButton(if (YtCookies.exists(ctx)) "YouTube login ✓ (বদলান)" else "YouTube login (cookie দিন)", outlined = true) { loginOpen = true }
-        }
         if (st.running) BigButton("Stop") { vm.cacheRunner.stop() }
         else BigButton("Start speed test") { saved = null; vm.cacheRunner.start(dur) }
 
@@ -113,7 +104,7 @@ fun CacheScreen(vm: AppViewModel, onBack: () -> Unit) {
             BigButton("Share result", outlined = true) {
                 val send = Intent(Intent.ACTION_SEND).apply {
                     type = "text/plain"
-                    putExtra(Intent.EXTRA_SUBJECT, "ISP Cache Speed Test")
+                    putExtra(Intent.EXTRA_SUBJECT, "Facebook Cache Speed Test")
                     putExtra(Intent.EXTRA_TEXT, vm.cacheRunner.text(st))
                 }
                 ctx.startActivity(Intent.createChooser(send, "Share via"))
