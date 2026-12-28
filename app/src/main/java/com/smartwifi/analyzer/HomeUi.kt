@@ -309,7 +309,6 @@ private fun PingRow(s: PingStat, editing: Boolean, expanded: Boolean, onClick: (
 }
 
 @Composable
-@Composable
 private fun FacebookTile(onClick: () -> Unit) {
     Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(64.dp).background(Color(0xFF1877F2), RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
@@ -320,6 +319,7 @@ private fun FacebookTile(onClick: () -> Unit) {
     }
 }
 
+@Composable
 private fun SiteTile(label: String, color: Color, onClick: () -> Unit) {
     Column(Modifier.clip(RoundedCornerShape(18.dp)).clickable(onClick = onClick).padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Box(Modifier.size(64.dp).background(color, RoundedCornerShape(18.dp)), contentAlignment = Alignment.Center) {
