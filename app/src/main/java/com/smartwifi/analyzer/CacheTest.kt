@@ -316,7 +316,8 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
     /** get_video() from CashSpeedTest.py, run through the embedded yt-dlp. */
     private fun resolveYoutube(link: String): Pair<String, Map<String, String>>? = try {
         if (!Python.isStarted()) Python.start(AndroidPlatform(ctx))
-        val r = Python.getInstance().getModule("cache_extract").callAttr("get_video", link).toString()
+        val cookie = if (YtCookies.exists(ctx)) YtCookies.file(ctx).absolutePath else ""
+        val r = Python.getInstance().getModule("cache_extract").callAttr("get_video", link, cookie).toString()
         if (r.startsWith("ERR:")) {
             lastErr = "yt-dlp: " + r.removePrefix("ERR:").take(160)
             null

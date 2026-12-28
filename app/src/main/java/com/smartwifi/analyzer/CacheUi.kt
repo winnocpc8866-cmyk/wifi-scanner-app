@@ -36,6 +36,11 @@ fun CacheScreen(vm: AppViewModel, onBack: () -> Unit) {
     val ctx = LocalContext.current
     var dur by remember { mutableIntStateOf(30) }
     var saved by remember { mutableStateOf<String?>(null) }
+    var loginOpen by remember { mutableStateOf(false) }
+    if (loginOpen) {
+        YtLoginScreen { loginOpen = false }
+        return
+    }
 
     Column(
         Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(14.dp),
@@ -98,6 +103,9 @@ fun CacheScreen(vm: AppViewModel, onBack: () -> Unit) {
             )
         }
 
+        if (!st.running && st.platform == "youtube") {
+            BigButton(if (YtCookies.exists(ctx)) "YouTube login ✓ (বদলান)" else "YouTube login (cookie দিন)", outlined = true) { loginOpen = true }
+        }
         if (st.running) BigButton("Stop") { vm.cacheRunner.stop() }
         else BigButton("Start speed test") { saved = null; vm.cacheRunner.start(dur) }
 
