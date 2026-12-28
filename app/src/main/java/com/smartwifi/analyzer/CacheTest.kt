@@ -4,19 +4,26 @@ import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.net.HttpURLConnection
 import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.net.URL
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 import com.chaquo.python.Python
 import com.chaquo.python.android.AndroidPlatform
 
@@ -31,16 +38,30 @@ data class CacheState(
     val dst: String = "Waiting...",
     val host: String = "",
     val isp: String = "Waiting...",
+    val mapping: String = "",
+    val pingMin: Double = 0.0,
+    val pingAvg: Double = 0.0,
+    val errors: Int = 0,
     val status: String = "Ready to test",
     val done: Boolean = false,
     val failed: Boolean = false,
     val time: String = ""
 )
 
+// YouTube test: same as CashSpeedTest.py (GGC mapping, ping, 4 threads, 4 MB Range chunks, 403 -> re-extract)
+private const val YT_LINK = "https://www.youtube.com/watch?v=aqz-KE-bpKQ" // Big Buck Bunny
+private const val YT_THREADS = 4
+private const val YT_CHUNK = 4L * 1024 * 1024
+private const val MB = 1024.0 * 1024.0
+private val GOOGLE_AS = setOf("AS15169", "AS36040", "AS43515", "AS19527")
+
 /** Port of CashSpeedTest.py: downloads a real YouTube / Facebook CDN stream and reports speed, DST IP and BGP ISP. */
 class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
     val state = MutableStateFlow(CacheState())
     private var job: Job? = null
+    @Volatile var lastErr: String = ""
+    @Volatile var usedFallback = false
+    @Volatile var cacheNote = ""
 
     fun setPlatform(p: String) {
         if (state.value.running) return
@@ -63,32 +84,29 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
             )
             usedFallback = false
             lastErr = ""
-            val googleAs = setOf("AS15169", "AS36040", "AS43515", "AS19527")
+            cacheNote = ""
+
+            if (p == "youtube") {
+                runYouTube(durSec)
+                return@launch
+            }
+
+            // ---- Facebook: yt-dlp first, then built-in page scraping ----
             val cands = withContext(Dispatchers.IO) {
                 val list = ArrayList<String>()
-                // 1) exactly like CashSpeedTest.py: yt-dlp (embedded Python)
                 try {
                     if (!Python.isStarted()) Python.start(AndroidPlatform(ctx))
                     val r = Python.getInstance().getModule("cache_extract").callAttr("get_stream_url", p).toString()
                     if (r.startsWith("http")) list.add(r) else if (r.startsWith("ERR:")) lastErr = "yt-dlp: " + r.removePrefix("ERR:").take(120)
                 } catch (e: Throwable) { lastErr = "yt-dlp: ${e.javaClass.simpleName}: ${e.message?.take(100)}" }
-                // 2) built-in fallbacks
-                try { if (p == "youtube") list.addAll(youtubeUrls()) else if (list.isEmpty()) facebookUrl()?.let { list.add(it) } } catch (e: Exception) { }
+                try { if (list.isEmpty()) facebookUrl()?.let { list.add(it) } } catch (e: Exception) { }
                 list
             }.toMutableList()
-            var pickedNote = ""
-            if (cands.isEmpty() && p == "youtube") {
-                cands.add("https://dl.google.com/android/repository/platform-tools-latest-linux.zip")
-                usedFallback = true
-            }
             if (cands.isEmpty()) {
-                state.value = state.value.copy(
-                    running = false, failed = true,
-                    status = "Failed to extract stream!" + if (lastErr.isNotEmpty()) " ($lastErr)" else "", dst = "Error", isp = "Error"
-                )
+                fail("Failed to extract stream!" + if (lastErr.isNotEmpty()) " ($lastErr)" else "")
                 return@launch
             }
-            // resolve every candidate and prefer a cache node whose AS is NOT Google's own (i.e. a GGC inside the ISP)
+            // prefer a cache node whose AS is NOT Google's own (i.e. a GGC inside the ISP)
             var su = cands[0]; var host = ""; var ip = "Unknown IP"; var info: IspInfo? = null
             var tried = 0
             for (u in cands) {
@@ -98,22 +116,18 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
                 }
                 val inf = if (i == "Unknown IP") null else Net.ispInfo(i)
                 tried++
-                if (tried == 1 || (inf != null && inf.asn !in googleAs && (info == null || info!!.asn in googleAs))) {
+                if (tried == 1 || (inf != null && inf.asn !in GOOGLE_AS && (info == null || info!!.asn in GOOGLE_AS))) {
                     su = u; host = h; ip = i; info = inf
                 }
                 state.value = state.value.copy(dst = ip, host = host)
-                if (inf != null && inf.asn !in googleAs) break
+                if (inf != null && inf.asn !in GOOGLE_AS) break
             }
             val ispTxt = if (info == null) "ISP Lookup Failed" else
                 (if (info!!.asn != "-") "${info!!.asn} (${info!!.name})" else info!!.name)
-            if (p == "youtube" && info != null) {
-                pickedNote = if (info!!.asn in googleAs) " | ⚠ Google AS — ISP GGC node পাওয়া যায়নি" else " | ✓ ISP/GGC cache node"
-            }
             state.value = state.value.copy(
                 dst = ip, host = host, isp = ispTxt,
-                status = "Testing $pn Cache Speed..." + (if (usedFallback) " (fallback — NOT GGC)" else "") + pickedNote
+                status = "Testing $pn Cache Speed..." + (if (usedFallback) " (fallback — NOT GGC)" else "")
             )
-            cacheNote = pickedNote
 
             val ua = "Mozilla/5.0 (Windows NT 10.0; Win64; x64)"
             val t0 = System.nanoTime()
@@ -130,7 +144,7 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
                         c.readTimeout = 8000
                         c.setRequestProperty("User-Agent", ua)
                         c.setRequestProperty("Accept-Encoding", "identity")
-                        if (p == "facebook") c.setRequestProperty("Referer", "https://www.facebook.com/")
+                        c.setRequestProperty("Referer", "https://www.facebook.com/")
                         val code = c.responseCode
                         if (code != 200 && code != 206) { Thread.sleep(500); continue }
                         val ins = c.inputStream
@@ -142,10 +156,10 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
                             val now = System.nanoTime()
                             if (now - lastUi > 200_000_000L) {
                                 lastUi = now
-                                val mbps = total * 8 / (1024.0 * 1024.0 * el.coerceAtLeast(0.001))
+                                val mbps = total * 8 / (MB * el.coerceAtLeast(0.001))
                                 if (el > 1.5 && mbps > peak) peak = mbps
                                 state.value = state.value.copy(
-                                    speed = mbps, peak = peak, downloadedMb = total / (1024.0 * 1024.0), elapsed = el
+                                    speed = mbps, peak = peak, downloadedMb = total / MB, elapsed = el
                                 )
                             }
                             if (el >= durSec) break
@@ -157,83 +171,194 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
                 }
             }
             val el = (System.nanoTime() - t0) / 1e9
-            val mbps = total * 8 / (1024.0 * 1024.0 * el.coerceAtLeast(0.001))
+            val mbps = total * 8 / (MB * el.coerceAtLeast(0.001))
             state.value = state.value.copy(
                 running = false, done = total > 0, failed = total == 0L, speed = mbps, peak = maxOf(peak, mbps),
-                downloadedMb = total / (1024.0 * 1024.0), elapsed = el,
-                status = if (total > 0) "Speed Test Completed!" + (if (usedFallback) " (fallback — NOT GGC)" else "") + cacheNote else "No data received",
+                downloadedMb = total / MB, elapsed = el,
+                status = if (total > 0) "Speed Test Completed!" + (if (usedFallback) " (fallback — NOT GGC)" else "") else "No data received",
                 time = SimpleDateFormat("d MMM yyyy, h:mm:ss a", Locale.US).format(Date())
             )
         }
     }
 
-    // ---- stream URL extraction (best effort; sites change often) ----
-    private class Cl(val name: String, val ver: String, val ua: String, val id: Int, val extra: JSONObject)
-
-    private fun youtubeUrls(): List<String> {
-        val cands = ArrayList<String>()
-        var gotFor = ""
-        val clients = listOf(
-            Cl("ANDROID_VR", "1.60.19", "com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L; eureka-user Build/SQ3A.220605.009.A1) gzip", 28,
-                JSONObject().put("deviceMake", "Oculus").put("deviceModel", "Quest 3").put("osName", "Android").put("osVersion", "12L").put("androidSdkVersion", 32)),
-            Cl("ANDROID", "19.44.38", "com.google.android.youtube/19.44.38 (Linux; U; Android 11) gzip", 3,
-                JSONObject().put("androidSdkVersion", 30).put("osName", "Android").put("osVersion", "11")),
-            Cl("IOS", "19.45.4", "com.google.ios.youtube/19.45.4 (iPhone16,2; U; CPU iOS 18_1_0 like Mac OS X;)", 5,
-                JSONObject().put("deviceModel", "iPhone16,2").put("osName", "iPhone").put("osVersion", "18.1.0.22B83")),
-            Cl("TVHTML5_SIMPLY_EMBEDDED_PLAYER", "2.0", "Mozilla/5.0 (PlayStation; PlayStation 4/12.00) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.4 Safari/605.1.15", 85, JSONObject())
-        )
-        val videos = listOf("LXb3EKWsInQ", "jNQXAC9IVRw", "aqz-KE-bpKQ")
-        for (cl in clients) for (vid in videos) {
-            if (gotFor == cl.name) continue
-            var c: HttpURLConnection? = null
-            try {
-                val client = JSONObject().put("clientName", cl.name).put("clientVersion", cl.ver).put("hl", "en").put("gl", "US")
-                cl.extra.keys().forEach { client.put(it, cl.extra.get(it)) }
-                val ctx = JSONObject().put("client", client)
-                if (cl.name.startsWith("TVHTML5")) ctx.put("thirdParty", JSONObject().put("embedUrl", "https://www.youtube.com/watch?v=$vid"))
-                val body = JSONObject().put("context", ctx).put("videoId", vid)
-                    .put("contentCheckOk", true).put("racyCheckOk", true)
-                c = URL("https://www.youtube.com/youtubei/v1/player?prettyPrint=false").openConnection() as HttpURLConnection
-                c.requestMethod = "POST"
-                c.doOutput = true
-                c.connectTimeout = 8000
-                c.readTimeout = 10000
-                c.setRequestProperty("Content-Type", "application/json")
-                c.setRequestProperty("User-Agent", cl.ua)
-                c.setRequestProperty("X-YouTube-Client-Name", cl.id.toString())
-                c.setRequestProperty("X-YouTube-Client-Version", cl.ver)
-                c.setRequestProperty("Origin", "https://www.youtube.com")
-                c.outputStream.use { it.write(body.toString().toByteArray()) }
-                if (c.responseCode != 200) { lastErr = "YT ${cl.name} HTTP ${c.responseCode}"; continue }
-                val j = JSONObject(c.inputStream.bufferedReader().readText())
-                val sd = j.optJSONObject("streamingData")
-                if (sd == null) {
-                    lastErr = "YT ${cl.name}: " + j.optJSONObject("playabilityStatus")?.optString("status").orEmpty()
-                    continue
-                }
-                var best: String? = null
-                var bestBr = -1
-                for (key in listOf("formats", "adaptiveFormats")) {
-                    val arr: JSONArray = sd.optJSONArray(key) ?: continue
-                    for (i in 0 until arr.length()) {
-                        val f = arr.getJSONObject(i)
-                        val u = f.optString("url")
-                        if (u.isEmpty() || !f.optString("mimeType").startsWith("video/")) continue
-                        val br = f.optInt("bitrate")
-                        if (br > bestBr) { bestBr = br; best = u }
-                    }
-                    if (best != null) break
-                }
-                if (best != null) { cands.add(best); gotFor = cl.name } else lastErr = "YT ${cl.name}: no direct url"
-            } catch (e: Exception) {
-                lastErr = "YT ${cl.name}: ${e.javaClass.simpleName}"
-            } finally { c?.disconnect() }
-        }
-        return cands
+    private fun fail(msg: String) {
+        state.value = state.value.copy(running = false, failed = true, status = msg, dst = "Error", isp = "Error")
     }
 
-    @Volatile var lastErr: String = ""
+    // ---- YouTube: CashSpeedTest.py logic ----
+    private suspend fun CoroutineScope.runYouTube(durSec: Int) {
+        // 1) best googlevideo URL + its headers (get_video)
+        val first = withContext(Dispatchers.IO) { resolveYoutube(YT_LINK) }
+        if (first == null) {
+            fail("Failed to extract stream! ($lastErr)")
+            return
+        }
+        val srcUrl = AtomicReference(first.first)
+        val srcHeaders = AtomicReference(first.second)
+        val host = try { URL(first.first).host } catch (e: Exception) { "" }
 
+        // 2) GGC mapping (show_mapping), server IP, ping (node_info), ISP
+        val mapping = withContext(Dispatchers.IO) { fetchMapping() }
+        val ip = withContext(Dispatchers.IO) {
+            try { InetAddress.getByName(host).hostAddress ?: "Unknown IP" } catch (e: Exception) { "Unknown IP" }
+        }
+        val ping = if (ip == "Unknown IP") null else withContext(Dispatchers.IO) { pingIp(ip) }
+        val info = if (ip == "Unknown IP") null else Net.ispInfo(ip)
+        val ispTxt = if (info == null) "ISP Lookup Failed" else
+            (if (info.asn != "-") "${info.asn} (${info.name})" else info.name)
+        val note = when {
+            info == null -> ""
+            info.asn in GOOGLE_AS -> " | ⚠ Google AS — ISP GGC node পাওয়া যায়নি"
+            else -> " | ✓ ISP/GGC cache node"
+        }
+        cacheNote = note
+        state.value = state.value.copy(
+            dst = ip, host = host, isp = ispTxt, mapping = mapping,
+            pingMin = ping?.first ?: 0.0, pingAvg = ping?.second ?: 0.0,
+            status = "Testing YouTube Cache Speed...$note"
+        )
+
+        // 3) speed test: THREADS connections, each reads 4 MB Range chunks interleaved with the others
+        val total = AtomicLong(0)
+        val errors = AtomicInteger(0)
+        val stop = AtomicBoolean(false)
+        val refreshLock = Any()
+
+        // 403 -> get a fresh URL (one thread at a time)
+        fun refresh(old: String) {
+            synchronized(refreshLock) {
+                if (srcUrl.get() != old || stop.get()) return
+                val r = resolveYoutube(YT_LINK)
+                if (r != null) { srcUrl.set(r.first); srcHeaders.set(r.second) }
+                else Thread.sleep(2000)
+            }
+        }
+
+        fun worker(index: Int) {
+            var pos = index * YT_CHUNK
+            val buf = ByteArray(64 * 1024)
+            while (!stop.get()) {
+                val cur = srcUrl.get()
+                try {
+                    val c = URL(cur).openConnection() as HttpURLConnection
+                    try {
+                        c.connectTimeout = 10000
+                        c.readTimeout = 10000
+                        c.setRequestProperty("Range", "bytes=$pos-${pos + YT_CHUNK - 1}")
+                        for ((k, v) in srcHeaders.get()) if (!k.equals("Range", ignoreCase = true)) c.setRequestProperty(k, v)
+                        when (val code = c.responseCode) {
+                            200, 206 -> {
+                                c.inputStream.use { ins ->
+                                    while (!stop.get()) {
+                                        val n = ins.read(buf)
+                                        if (n < 0) break
+                                        total.addAndGet(n.toLong())
+                                    }
+                                }
+                                pos += YT_THREADS * YT_CHUNK
+                            }
+                            416 -> pos = index * YT_CHUNK          // end of file: start again
+                            403 -> {
+                                errors.incrementAndGet(); lastErr = "HTTP 403"
+                                if (pos >= YT_THREADS * YT_CHUNK) pos = index * YT_CHUNK
+                                else { refresh(cur); Thread.sleep(500) }
+                            }
+                            else -> { errors.incrementAndGet(); lastErr = "HTTP $code"; Thread.sleep(1000) }
+                        }
+                    } finally { c.disconnect() }
+                } catch (e: Exception) {
+                    errors.incrementAndGet(); lastErr = e.javaClass.simpleName
+                    Thread.sleep(1000)
+                }
+            }
+        }
+
+        val threads = List(YT_THREADS) { i -> thread(start = true, isDaemon = true, name = "yt-speed-$i") { worker(i) } }
+
+        val t0 = System.nanoTime()
+        fun secs() = (System.nanoTime() - t0) / 1e9
+        var lastT = t0
+        var lastTotal = 0L
+        var peak = 0.0
+        try {
+            // sample once per second, like the Python script
+            while (isActive && secs() < durSec) {
+                delay(1000)
+                val now = System.nanoTime()
+                val cur = total.get()
+                val mbps = (cur - lastTotal) * 8 / ((now - lastT) / 1e9) / 1e6
+                if (mbps > peak) peak = mbps
+                lastT = now
+                lastTotal = cur
+                state.value = state.value.copy(
+                    speed = mbps, peak = peak, downloadedMb = cur / MB, elapsed = secs(), errors = errors.get()
+                )
+            }
+        } finally {
+            stop.set(true)
+        }
+        withContext(Dispatchers.IO) { threads.forEach { it.join(2000) } }
+
+        // 4) final result: average = total bytes * 8 / elapsed (decimal Mbps, as in the Python script)
+        val el = secs()
+        val bytes = total.get()
+        val avg = bytes * 8 / el.coerceAtLeast(0.001) / 1e6
+        val ok = bytes > 0
+        val errTxt = if (errors.get() > 0) " (errors: ${errors.get()}, last: $lastErr)" else ""
+        state.value = state.value.copy(
+            running = false, done = ok, failed = !ok, speed = avg, peak = maxOf(peak, avg),
+            downloadedMb = bytes / MB, elapsed = el, errors = errors.get(),
+            status = if (ok) "Speed Test Completed!$note$errTxt" else "No data received$errTxt",
+            time = SimpleDateFormat("d MMM yyyy, h:mm:ss a", Locale.US).format(Date())
+        )
+    }
+
+    /** get_video() from CashSpeedTest.py, run through the embedded yt-dlp. */
+    private fun resolveYoutube(link: String): Pair<String, Map<String, String>>? = try {
+        if (!Python.isStarted()) Python.start(AndroidPlatform(ctx))
+        val r = Python.getInstance().getModule("cache_extract").callAttr("get_video", link).toString()
+        if (r.startsWith("ERR:")) {
+            lastErr = "yt-dlp: " + r.removePrefix("ERR:").take(160)
+            null
+        } else {
+            val j = JSONObject(r)
+            val hdrs = j.optJSONObject("headers")
+            val map = HashMap<String, String>()
+            hdrs?.keys()?.forEach { k -> map[k] = hdrs.optString(k) }
+            Pair(j.getString("url"), map)
+        }
+    } catch (e: Throwable) {
+        lastErr = "yt-dlp: ${e.javaClass.simpleName}: ${e.message?.take(120)}"
+        null
+    }
+
+    /** show_mapping() from CashSpeedTest.py. */
+    private fun fetchMapping(): String = try {
+        val c = URL("https://redirector.googlevideo.com/report_mapping?di=no").openConnection() as HttpURLConnection
+        c.connectTimeout = 8000
+        c.readTimeout = 8000
+        c.inputStream.bufferedReader().readText().trim().take(400)
+    } catch (e: Exception) {
+        "Mapping পাওয়া যায়নি: ${e.javaClass.simpleName}"
+    }
+
+    /** 5 TCP connects to ip:443, like node_info() in the Python script. Returns (min, avg) in ms. */
+    private fun pingIp(ip: String): Pair<Double, Double>? {
+        val times = ArrayList<Double>()
+        repeat(5) {
+            val t0 = System.nanoTime()
+            try {
+                Socket().use { s ->
+                    s.connect(InetSocketAddress(ip, 443), 3000)
+                    times.add((System.nanoTime() - t0) / 1e6)
+                }
+            } catch (e: Exception) { }
+        }
+        if (times.isEmpty()) return null
+        return Pair(times.minOrNull() ?: 0.0, times.average())
+    }
+
+    // ---- Facebook helpers ----
     private fun get(url: String, ua: String): String? {
         var c: HttpURLConnection? = null
         return try {
@@ -278,9 +403,6 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
         return null
     }
 
-    @Volatile var usedFallback = false
-    @Volatile var cacheNote = ""
-
     fun text(s: CacheState): String = buildString {
         appendLine("AR Analizer - ISP Cache Speed Test")
         appendLine("Time: ${s.time}")
@@ -289,6 +411,9 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
         appendLine("Downloaded: ${f1(s.downloadedMb)} MB in ${f1(s.elapsed)} s")
         appendLine("Destination IP: ${s.dst}  (${s.host})")
         appendLine("BGP ISP / AS: ${s.isp}")
+        if (s.pingAvg > 0) appendLine("Ping (TCP 443): min ${f1(s.pingMin)} ms, avg ${f1(s.pingAvg)} ms")
+        if (s.mapping.isNotEmpty()) appendLine("GGC mapping: ${s.mapping}")
+        if (s.errors > 0) appendLine("Errors: ${s.errors}")
     }
 
     fun save(s: CacheState): String? = try {
@@ -297,6 +422,8 @@ class CacheRunner(private val scope: CoroutineScope, private val ctx: Context) {
         val j = JSONObject().put("platform", s.platform).put("time", s.time).put("speed_mbps", s.speed)
             .put("peak_mbps", s.peak).put("downloaded_mb", s.downloadedMb).put("elapsed_sec", s.elapsed)
             .put("dst_ip", s.dst).put("host", s.host).put("isp", s.isp)
+            .put("ping_min_ms", s.pingMin).put("ping_avg_ms", s.pingAvg)
+            .put("mapping", s.mapping).put("errors", s.errors)
         File(dir, "cache_$stamp.json").writeText(j.toString(2))
         File(dir, "cache_$stamp.txt").writeText(text(s))
         dir.absolutePath
